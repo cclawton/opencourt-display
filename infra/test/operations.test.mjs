@@ -26,4 +26,3 @@ test('configuration polling requires the returned ETag and a 304 response', asyn
   assert.equal(await checkConfig('https://example.org', request), true);
   assert.equal(await checkConfig('https://example.org', async () => new Response('{}')), false);
 });
-

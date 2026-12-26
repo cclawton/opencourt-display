@@ -18,4 +18,3 @@ for (const [key,value] of Object.entries({
   Application:'OpenCourt Display', DataClassification:'private-operational',
   Repository:'github.com/cclawton/opencourt-display', MigrationTarget:'club-owned-aws-account', ManagedBy:'AWS CDK',
 })) cdk.Tags.of(stack).add(key,value);
-

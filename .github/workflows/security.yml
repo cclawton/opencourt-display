@@ -37,4 +37,3 @@ jobs:
           else
             test "$?" = 1
           fi
-

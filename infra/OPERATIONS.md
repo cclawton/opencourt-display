@@ -26,4 +26,3 @@ Test a read-only command and verify the kiosk still renders and updates.
 Confirm reconnect after a scheduled power cycle before repeating on other Pis.
 Restrict operator access to the enrolled nodes. If registration fails, stop
 the agent, deregister the affected node and remove its activation.
-

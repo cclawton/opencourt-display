@@ -84,4 +84,3 @@ export async function handler() {
   const results = await Promise.allSettled(checks);
   if (results.some(result => result.status === 'rejected')) throw new Error('Incomplete operations check');
 }
-

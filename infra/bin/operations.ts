@@ -78,4 +78,3 @@ for (const [key,value] of Object.entries({
   OperationalOwner:parameter('OperationalOwner','.+'), DataClassification:'private-operational',
   Repository:'github.com/cclawton/opencourt-display', MigrationTarget:'club-owned-aws-account', ManagedBy:'AWS CDK',
 })) cdk.Tags.of(stack).add(key,value,{excludeResourceTypes:['aws:cdk:stack']});
-
