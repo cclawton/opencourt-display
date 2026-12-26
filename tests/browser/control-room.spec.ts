@@ -235,6 +235,28 @@ test('conflicting TV change reports error without false success', async ({
   await expect(page.getByRole('button', { name: 'Show on TV' })).toBeEnabled();
 });
 
+test('a rejected display change keeps the current content and retries the selected item', async ({
+  page,
+  room,
+}) => {
+  const current = page.getByText('Currently showing:');
+  const initial = await current.innerText();
+  const choice = page.getByLabel('Choose what to show');
+  const show = page.getByRole('button', { name: 'Show on TV' });
+  await choice.selectOption('fixture-2');
+  room.fail('display_changed_retry');
+  await show.click();
+  await expect(page.getByRole('status')).toContainText('Please try again');
+  await expect(current).toHaveText(initial);
+  await expect(choice).toHaveValue('fixture-2');
+  await show.click();
+  await expect(current).toContainText(titles[2]);
+  expect(room.writes.map((write) => write.body)).toEqual([
+    { action: 'show_content', contentId: 'fixture-2' },
+    { action: 'show_content', contentId: 'fixture-2' },
+  ]);
+});
+
 test('saves weekly scheduling then enables it from the display dropdown', async ({
   page,
   room,
@@ -281,6 +303,13 @@ test('saves weekly scheduling then enables it from the display dropdown', async 
     },
     { action: 'return_to_schedule' },
   ]);
+  await page.reload();
+  await page.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await expect(page.getByLabel('Schedule day 1')).toHaveValue('Monday');
+  await expect(page.getByLabel('Schedule start 1')).toHaveValue('17:10');
+  await expect(page.getByLabel('Schedule end 1')).toHaveValue('23:59');
+  await expect(page.getByLabel('Schedule content 1')).toHaveValue('fixture-2');
+  expect(room.writes).toHaveLength(2);
 });
 
 test('session survives reload and sign out removes committee access', async ({

@@ -21,6 +21,21 @@ jobs:
       - run: npm run build
       - run: npm run lint
 
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser -- --workers=2
+        env:
+          BROWSER_TEST_LOCAL: '1'
+
   image-source:
     runs-on: ubuntu-24.04
     steps:
