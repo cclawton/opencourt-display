@@ -1,0 +1,39 @@
+name: Security checks
+on:
+  pull_request:
+  schedule:
+    - cron: '17 16 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: ['.', infra]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm audit --audit-level=high
+        working-directory: ${{ matrix.directory }}
+  credentials:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check tracked files for AWS access keys and private keys
+        run: |
+          if git grep -IlE '(AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----' -- .; then
+            echo 'Potential credential found. Review the listed files privately.'
+            exit 1
+          else
+            test "$?" = 1
+          fi
