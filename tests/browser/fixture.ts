@@ -151,7 +151,7 @@ export const test = base.extend<{
           unexpected.push('Missing fixture authorization');
         const body = req.postDataJSON();
         if (method !== 'GET') writes.push({ method, path: url.pathname, body });
-        if (failure) {
+        if (failure && method !== 'GET') {
           const error = failure;
           failure = '';
           return route.fulfill({ status: 409, json: { error } });
