@@ -767,7 +767,7 @@ function buildChange(current, action, programme, asset, content, actor, now) {
     activeSelection = { kind: 'schedule', name: 'Normal schedule' };
     mode = 'schedule';
   } else if (action.action === 'refresh') {
-    source = validateSource(current.source);
+    source = content ? validateContent(content) : validateSource(current.source);
   } else if (action.action === 'set_event_override') {
     source = selectProgramme(programme);
     const name = eventName(action.eventName);
@@ -1338,12 +1338,19 @@ export function createHandler({
             ? getContent(action.contentId)
             : Promise.resolve(undefined),
         ]);
+        const refreshedContent =
+          action.action === 'refresh' && current?.mode === 'manual' &&
+          current.activeSelection?.kind === 'content' &&
+          current.activeSelection.contentType === 'image' &&
+          CONTENT_ID_PATTERN.test(current.activeSelection.contentId ?? '')
+            ? await getContent(current.activeSelection.contentId)
+            : undefined;
         const change = buildChange(
           current,
           action,
           programme,
           asset,
-          content,
+          refreshedContent ?? content,
           actor,
           now(),
         );

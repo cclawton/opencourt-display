@@ -1390,3 +1390,22 @@ test('rejects combined encoded asset bytes even when decoded dimensions are smal
   assert.equal(result.statusCode, 400);
   assert.equal(writes, 0);
 });
+
+test('refresh resolves the latest image for the selected manual content', async () => {
+  let updated;
+  const handler = createHandler(dependencies({
+    getDevice: async () => ({
+      ...item, mode: 'manual',
+      activeSelection: { kind: 'content', contentId: 'board', contentType: 'image' },
+    }),
+    getContent: async () => ({
+      type: 'image', status: 'ready', source: { type: 'image', url: 'replacement.jpg' },
+    }),
+    updateDevice: async ({ item }) => { updated = item; },
+  }));
+  const result = await handler(event('/admin/devices/honours-board-tv/actions',
+    { authorization: 'Bearer valid-token' }, 'POST', { action: 'refresh' }));
+  assert.equal(result.statusCode, 200);
+  assert.equal(updated.source.url, 'replacement.jpg');
+  assert.equal(updated.activeSelection.contentId, 'board');
+});
