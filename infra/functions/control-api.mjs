@@ -840,6 +840,7 @@ export function createHandler({
   putContent,
   deleteContent,
   adminExtension,
+  saveFeedback,
   listDevices,
   updateDevice,
   verifyToken,
@@ -937,6 +938,20 @@ export function createHandler({
       if (!rawPath.startsWith('/admin/'))
         return response(404, { error: 'not_found' });
       const actor = await verifyToken(bearerToken(event?.headers));
+      if (method === 'POST' && rawPath === '/admin/feedback') {
+        if (!['admin', 'convenor'].includes(actor.role))
+          throw new HttpError(403, 'access_denied');
+        const { category, message, id } = parseBody(event);
+        if (!['problem', 'suggestion', 'other'].includes(category) ||
+            typeof message !== 'string' || !message.trim() || message.length > 2000 ||
+            typeof id !== 'string' || !/^[0-9a-f-]{36}$/.test(id))
+          throw new HttpError(400, 'invalid_feedback');
+        await saveFeedback({
+          id, category, message: message.trim(), createdAt: now(),
+          sender: actor.email || actor.name, role: actor.role,
+        });
+        return response(201, { accepted: true });
+      }
       if (actor.role === 'convenor') {
         const allowedRead =
           method === 'GET' &&
@@ -1496,6 +1511,17 @@ async function revokeControlSession(token) {
 }
 
 export const defaultDependencies = {
+  async saveFeedback(item) {
+    try {
+      await documentClient.send(new PutCommand({
+        TableName: process.env.FEEDBACK_TABLE,
+        Item: item,
+        ConditionExpression: 'attribute_not_exists(id)',
+      }));
+    } catch (error) {
+      if (error.name !== 'ConditionalCheckFailedException') throw error;
+    }
+  },
   async getDevice(deviceId) {
     const result = await documentClient.send(
       new GetCommand({

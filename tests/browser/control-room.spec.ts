@@ -382,3 +382,24 @@ test('add and replace image use verified upload lifecycle', async ({
   expect(room.writes[0].body?.sha256).toMatch(/^[a-f0-9]{64}$/);
   expect(room.writes[2].body?.contentId).toBe('fixture-upload');
 });
+
+test('feedback keeps a failed report for retry and clears it after receipt', async ({ page, room }) => {
+  expect(room.writes).toHaveLength(0);
+  const submissions: unknown[] = [];
+  await page.route('**/admin/feedback', async route => {
+    submissions.push(route.request().postDataJSON());
+    await route.fulfill({ status: submissions.length === 1 ? 503 : 201, json: { accepted: true } });
+  });
+  await page.getByRole('button', { name: 'Feedback', exact: true }).click();
+  const form = page.getByRole('dialog');
+  await form.getByLabel('Type').selectOption('suggestion');
+  const message = form.getByRole('textbox');
+  await message.fill('Add a preview');
+  await form.getByRole('button', { name: 'Send feedback' }).click();
+  await expect(form.getByRole('status')).toContainText('try again');
+  await expect(message).toHaveValue('Add a preview');
+  await form.getByRole('button', { name: 'Send feedback' }).click();
+  await expect(form.getByRole('status')).toContainText('Feedback received');
+  await expect(message).toHaveValue('');
+  expect(submissions[1]).toEqual(submissions[0]);
+});
