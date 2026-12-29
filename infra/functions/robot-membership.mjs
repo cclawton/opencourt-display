@@ -1,0 +1,22 @@
+import { GetCommand } from '@aws-sdk/lib-dynamodb';
+
+// A dedicated grant table belongs to one club and one trusted issuer.
+// Read on each tool invocation so removal takes effect during a session.
+export function createMembershipLookup({ client, tableName, club }) {
+  if (!tableName || !club) throw new Error('Missing Robot membership configuration');
+  return async subject => {
+    if (typeof subject !== 'string' || !subject.trim()) return;
+    const { Item: grant } = await client.send(new GetCommand({
+      TableName: tableName,
+      Key: { subject },
+      ConsistentRead: true,
+      ProjectionExpression: 'enabled, #role, deviceIds, contentIds',
+      ExpressionAttributeNames: { '#role': 'role' },
+    }));
+    if (grant?.enabled !== true || !['admin', 'convenor'].includes(grant.role)) return;
+    for (const ids of [grant.deviceIds, grant.contentIds]) {
+      if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && id.trim())) return;
+    }
+    return { club, enabled: true, role: grant.role, deviceIds: grant.deviceIds, contentIds: grant.contentIds };
+  };
+}
