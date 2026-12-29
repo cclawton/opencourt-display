@@ -4,9 +4,15 @@ import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import { createMembershipLookup } from './robot-membership.mjs';
 import { createRobotHandler } from './robot-http.mjs';
 
-const { CLUB, GRANTS, DEVICES, CONTENT, POOL, CLIENT, CHATGPT_CLIENT, AWS_REGION } = process.env;
+import { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
+import { currentConvenor } from './robot-convenor.mjs';
+
+const { CONVENOR_POOL, CLUB, GRANTS, DEVICES, CONTENT, POOL, CLIENT, CHATGPT_CLIENT, AWS_REGION } = process.env;
 const client = DynamoDBDocumentClient.from(new DynamoDBClient({}));
-const membership = createMembershipLookup({ client, tableName: GRANTS, club: CLUB });
+const cognito = new CognitoIdentityProviderClient({});
+const membership = createMembershipLookup({ client, tableName: GRANTS, club: CLUB,
+  currentConvenor: binding => currentConvenor(cognito, CONVENOR_POOL, binding),
+});
 const issuer = 'https://cognito-idp.' + AWS_REGION + '.amazonaws.com/' + POOL;
 const verifier = CognitoJwtVerifier.create({ userPoolId: POOL, clientId: [CLIENT, CHATGPT_CLIENT], tokenUse: 'access' });
 async function read(TableName, Key) {

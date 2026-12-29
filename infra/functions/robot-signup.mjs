@@ -1,6 +1,7 @@
 import { googleAdminEmail } from './club-identity.mjs';
 
 export async function handler(event) {
+  if (event.triggerSource === 'PreSignUp_AdminCreateUser') return event;
   if (event.triggerSource !== 'PreSignUp_ExternalProvider' || !event.userName?.startsWith('Google_'))
     throw new Error('Registration unavailable');
   const attrs = event.request.userAttributes;

@@ -17,9 +17,13 @@ for (const [key, value] of Object.entries({
   Repository: 'github.com/cclawton/opencourt-display', DataClassification: 'private-member-grants',
 })) cdk.Tags.of(stack).add(key, value, { excludeResourceTypes: ['aws:cdk:stack'] });
 
+const sender = new cdk.CfnParameter(stack, 'OtpSender', { noEcho: true });
+const convenors = new cdk.CfnParameter(stack, 'ConvenorPool');
 const pool = new auth.UserPool(stack, 'Members', {
   selfSignUpEnabled: false, signInAliases: { email: true }, deletionProtection: true,
   mfa: auth.Mfa.OFF,
+  signInPolicy: { allowedFirstAuthFactors: { password: true, emailOtp: true } },
+  email: auth.UserPoolEmail.withSES({ fromEmail: sender.valueAsString, fromName: 'OpenCourt' }),
   removalPolicy: cdk.RemovalPolicy.RETAIN,
 });
 const googleId = new cdk.CfnParameter(stack, 'GoogleClientId', {
@@ -41,7 +45,7 @@ const google = new auth.UserPoolIdentityProviderGoogle(stack, 'Google', {
   attributeMapping: { email: auth.ProviderAttribute.GOOGLE_EMAIL,
     emailVerified: auth.ProviderAttribute.other('email_verified') },
 });
-pool.addDomain('Login', { cognitoDomain: { domainPrefix: 'opencourt-robot-' + stack.account } });
+pool.addDomain('Login', { managedLoginVersion: auth.ManagedLoginVersion.NEWER_MANAGED_LOGIN, cognitoDomain: { domainPrefix: 'opencourt-robot-' + stack.account } });
 const scope = new auth.ResourceServerScope({ scopeName: 'read', scopeDescription: 'Read authorised displays' });
 const server = pool.addResourceServer('Robot', { identifier: 'opencourt', scopes: [scope] });
 function addClient(name: string, callback: string) {
@@ -53,6 +57,11 @@ function addClient(name: string, callback: string) {
     callbackUrls: [callback] },
   });
   appClient.node.addDependency(google);
+  const resource = appClient.node.defaultChild as auth.CfnUserPoolClient;
+  resource.explicitAuthFlows = ['ALLOW_USER_AUTH', 'ALLOW_REFRESH_TOKEN_AUTH'];
+  new auth.CfnManagedLoginBranding(stack, name + 'Branding', {
+    clientId: appClient.userPoolClientId, userPoolId: pool.userPoolId, useCognitoProvidedValues: true,
+  });
   return appClient;
 }
 const client = addClient('Claude', 'https://claude.ai/api/mcp/auth_callback');
@@ -71,12 +80,16 @@ const handler = new NodejsFunction(stack, 'Reader', {
   entry: 'functions/robot-lambda.mjs', runtime: lambda.Runtime.NODEJS_22_X,
   timeout: cdk.Duration.seconds(12), reservedConcurrentExecutions: 2,
   logGroup: new cdk.aws_logs.LogGroup(stack, "ReaderLogs", { retention: cdk.aws_logs.RetentionDays.ONE_WEEK }),
-  environment: { CLUB: club.valueAsString, GRANTS: grants.tableName, DEVICES: devices.valueAsString,
+  environment: { CONVENOR_POOL: convenors.valueAsString, CLUB: club.valueAsString, GRANTS: grants.tableName, DEVICES: devices.valueAsString,
     CONTENT: content.valueAsString, POOL: pool.userPoolId, CLIENT: client.userPoolClientId, CHATGPT_CLIENT: chatGpt.userPoolClientId },
 });
 handler.addToRolePolicy(new PolicyStatement({
   actions: ['dynamodb:GetItem'], resources: [grants.tableArn, ...[devices, content].map(table =>
     stack.formatArn({ service: 'dynamodb', resource: 'table', resourceName: table.valueAsString }))],
+}));
+handler.addToRolePolicy(new PolicyStatement({
+  actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminListGroupsForUser'],
+  resources: [stack.formatArn({ service: 'cognito-idp', resource: 'userpool', resourceName: convenors.valueAsString })],
 }));
 const url = handler.addFunctionUrl({ authType: lambda.FunctionUrlAuthType.NONE });
 for (const [key, value] of Object.entries({ Endpoint: url.url + 'mcp', Client: client.userPoolClientId,
