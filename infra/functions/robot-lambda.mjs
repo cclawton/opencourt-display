@@ -15,7 +15,7 @@ async function read(TableName, Key) {
 export async function handler(event) {
   const origin = 'https://' + event.requestContext.domainName;
   const handle = createRobotHandler({
-    resource: origin + '/mcp', issuer, membership,
+    resource: origin + '/mcp', issuer, membership, dedicatedClientId: CLIENT,
     verifyAccessToken: token => verifier.verify(token),
     getDevice: deviceId => read(DEVICES, { deviceId }),
     listDevices: grant => Promise.all(grant.deviceIds.map(deviceId => read(DEVICES, { deviceId }))).then(rows => rows.filter(Boolean)),
