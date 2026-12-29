@@ -7,7 +7,7 @@ test('remote MCP rejects wrong audiences, expired tokens and revoked members', a
   const issuer = 'https://login.example.test';
   const claims = { iss: issuer, aud: resource, sub: 'member', scope: 'opencourt/read', exp: Math.floor(Date.now()/1000)+60 };
   const member = { enabled: true, role: 'admin', club: 'Example', deviceIds: [], contentIds: [] };
-  const handle = createRobotHandler({ resource, issuer, dedicatedClientId: "robot", verifyAccessToken: async () => claims, membership: async () => member });
+  const handle = createRobotHandler({ resource, issuer, dedicatedClientId: ["robot", "chatgpt"], verifyAccessToken: async () => claims, membership: async () => member });
   const call = () => handle(new Request(resource, {
     method: 'POST', headers: { authorization: 'Bearer fixture', 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_connection', arguments: {} } }),

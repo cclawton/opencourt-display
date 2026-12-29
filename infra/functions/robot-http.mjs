@@ -3,7 +3,7 @@ import { createReadServer } from './robot-read.mjs';
 
 // The deployment supplies the token verifier and current membership lookup.
 // Never accept a browser session or a grant supplied in an MCP argument.
-export function createRobotHandler({ resource, issuer, dedicatedClientId, verifyAccessToken, membership, ...reads }) {
+export function createRobotHandler({ resource, issuer, dedicatedClientId = [], verifyAccessToken, membership, ...reads }) {
   const endpoint = new URL(resource);
   const metadata = new URL('/.well-known/oauth-protected-resource' + endpoint.pathname, endpoint);
   const challenge = 'Bearer resource_metadata="' + metadata.href + '", scope="opencourt/read"';
@@ -30,8 +30,8 @@ export function createRobotHandler({ resource, issuer, dedicatedClientId, verify
       const claims = await verifyAccessToken(token);
       // Cognito can omit aud. Only the dedicated, verified OAuth client may
       // use its exclusive read scope as the resource binding in that case.
-      const dedicated = claims.aud === undefined && dedicatedClientId &&
-        claims.client_id === dedicatedClientId && claims.token_use === 'access' &&
+      const dedicated = claims.aud === undefined && Array.isArray(dedicatedClientId) &&
+        dedicatedClientId.includes(claims.client_id) && claims.token_use === 'access' &&
         claims.scope === 'opencourt/read';
       if (claims.aud !== resource && !dedicated) return rejected('audience mismatch');
       if (claims.iss !== issuer || !claims.sub ||
