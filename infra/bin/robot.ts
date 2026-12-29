@@ -22,16 +22,38 @@ const pool = new auth.UserPool(stack, 'Members', {
   mfa: auth.Mfa.OFF,
   removalPolicy: cdk.RemovalPolicy.RETAIN,
 });
+const googleId = new cdk.CfnParameter(stack, 'GoogleClientId', {
+  allowedPattern: '[a-zA-Z0-9_-]+[.]apps[.]googleusercontent[.]com',
+});
+const adminEmails = new cdk.CfnParameter(stack, 'AdminEmails', { noEcho: true });
+const hostedDomain = new cdk.CfnParameter(stack, 'HostedDomain', { default: '' });
+const signup = new NodejsFunction(stack, 'GoogleSignup', {
+  entry: 'functions/robot-signup.mjs', runtime: lambda.Runtime.NODEJS_22_X,
+  timeout: cdk.Duration.seconds(5), reservedConcurrentExecutions: 2,
+  logGroup: new cdk.aws_logs.LogGroup(stack, 'SignupLogs', { retention: cdk.aws_logs.RetentionDays.ONE_WEEK }),
+  environment: { COMMITTEE_ADMIN_EMAILS: adminEmails.valueAsString, GOOGLE_HOSTED_DOMAIN: hostedDomain.valueAsString },
+});
+pool.addTrigger(auth.UserPoolOperation.PRE_SIGN_UP, signup);
+const google = new auth.UserPoolIdentityProviderGoogle(stack, 'Google', {
+  userPool: pool, clientId: googleId.valueAsString,
+  clientSecretValue: cdk.SecretValue.secretsManager('opencourt/robot/google-client-secret'),
+  scopes: ['openid', 'email'],
+  attributeMapping: { email: auth.ProviderAttribute.GOOGLE_EMAIL,
+    emailVerified: auth.ProviderAttribute.other('email_verified') },
+});
 pool.addDomain('Login', { cognitoDomain: { domainPrefix: 'opencourt-robot-' + stack.account } });
 const scope = new auth.ResourceServerScope({ scopeName: 'read', scopeDescription: 'Read authorised displays' });
 const server = pool.addResourceServer('Robot', { identifier: 'opencourt', scopes: [scope] });
 function addClient(name: string, callback: string) {
-  return pool.addClient(name, {
+  const appClient = pool.addClient(name, {
+    supportedIdentityProviders: [auth.UserPoolClientIdentityProvider.COGNITO, auth.UserPoolClientIdentityProvider.GOOGLE],
   preventUserExistenceErrors: true, accessTokenValidity: cdk.Duration.minutes(15),
   refreshTokenValidity: cdk.Duration.days(1), authFlows: {},
   oAuth: { flows: { authorizationCodeGrant: true }, scopes: [auth.OAuthScope.resourceServer(server, scope)],
     callbackUrls: [callback] },
   });
+  appClient.node.addDependency(google);
+  return appClient;
 }
 const client = addClient('Claude', 'https://claude.ai/api/mcp/auth_callback');
 const callback = new cdk.CfnParameter(stack, 'ChatGptCallback', {
