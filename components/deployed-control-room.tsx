@@ -2,6 +2,7 @@
 
 /* oxlint-disable next/no-img-element -- the club logo is a small versioned Vite static asset, so framework image optimisation does not apply. */
 
+import { RobotPermissions } from './robot-permissions';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays,
@@ -1183,7 +1184,7 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
                 <div className="divide-y divide-black/5">
                   {convenors.map((item) => (
                     <div
-                      className="flex items-center justify-between gap-4 py-3"
+                      className="flex flex-wrap items-center justify-between gap-4 py-3"
                       key={item.username}
                     >
                       <div>
@@ -1215,6 +1216,10 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
                       >
                         <Trash2 />
                       </Button>
+                      {item.robot !== undefined && token && (
+                        <RobotPermissions key={item.robot?.revision} member={item} config={config}
+                          devices={devices} content={content} token={token} busy={busy} run={run} />
+                      )}
                     </div>
                   ))}
                 </div>

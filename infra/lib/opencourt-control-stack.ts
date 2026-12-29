@@ -484,6 +484,38 @@ export class OpenCourtControlStack extends cdk.Stack {
         ),
       },
     });
+    const robotPool = new cdk.CfnParameter(this, 'RobotPool', {
+      default: '', allowedPattern: '([a-z0-9-]+_[a-zA-Z0-9]+)?',
+    });
+    const robotGrants = new cdk.CfnParameter(this, 'RobotGrants', {
+      default: '', allowedPattern: '[a-zA-Z0-9._-]*',
+    });
+    const robotEnabled = new cdk.CfnCondition(this, 'RobotEnabled', {
+      expression: cdk.Fn.conditionAnd(
+        cdk.Fn.conditionNot(cdk.Fn.conditionEquals(robotPool.valueAsString, '')),
+        cdk.Fn.conditionNot(cdk.Fn.conditionEquals(robotGrants.valueAsString, '')),
+      ),
+    });
+    for (const [name, parameter] of [['ROBOT_POOL', robotPool], ['ROBOT_GRANTS', robotGrants]] as const)
+      controlApi.addEnvironment(name, cdk.Fn.conditionIf(robotEnabled.logicalId, parameter.valueAsString, '').toString());
+    const robotPolicy = new iam.Policy(this, 'RobotAdministration', {
+      statements: [
+        new iam.PolicyStatement({
+          actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminCreateUser'],
+          resources: [this.formatArn({ service: 'cognito-idp', resource: 'userpool', resourceName: robotPool.valueAsString })],
+        }),
+        new iam.PolicyStatement({
+          actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminListGroupsForUser'],
+          resources: [convenorPool.attrArn],
+        }),
+        new iam.PolicyStatement({
+          actions: ['dynamodb:GetItem', 'dynamodb:PutItem'],
+          resources: [this.formatArn({ service: 'dynamodb', resource: 'table', resourceName: robotGrants.valueAsString })],
+        }),
+      ],
+    });
+    robotPolicy.attachToRole(controlApi.role!);
+    (robotPolicy.node.defaultChild as iam.CfnPolicy).cfnOptions.condition = robotEnabled;
     controlApi.node.addDependency(table);
     controlApi.addToRolePolicy(
       new iam.PolicyStatement({

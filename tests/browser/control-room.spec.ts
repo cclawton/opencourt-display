@@ -403,3 +403,23 @@ test('feedback keeps a failed report for retry and clears it after receipt', asy
   await expect(message).toHaveValue('');
   expect(submissions[1]).toEqual(submissions[0]);
 });
+
+test('admins can enable, edit and revoke scoped Robot permissions', async ({ page, room }) => {
+  await page.getByRole('button', { name: 'Users', exact: true }).click();
+  await page.getByText('Robot access · Off').click();
+  await page.getByRole('checkbox', { name: 'Kitchen TV' }).check();
+  await page.getByRole('checkbox', { name: 'Saturday Morning' }).check();
+  await page.getByRole('button', { name: 'Enable Robot access' }).click();
+  await expect(page.getByText('Robot access · Enabled')).toBeVisible();
+  expect(room.writes.at(-1)?.body).toEqual({
+    enabled: true, deviceIds: ['opencourt-kitchen'], contentIds: ['fixture-0'], revision: 0,
+  });
+  await page.getByText('Robot access · Enabled').click();
+  await page.getByRole('checkbox', { name: 'Saturday Morning' }).uncheck();
+  await page.getByRole('button', { name: 'Save permissions' }).click();
+  await expect.poll(() => room.writes.at(-1)?.body?.contentIds).toEqual([]);
+  await page.getByText('Robot access · Enabled').click();
+  await page.getByRole('button', { name: 'Revoke Robot access' }).click();
+  await expect(page.getByText('Robot access · Off')).toBeVisible();
+  expect(room.writes.at(-1)?.body?.enabled).toBe(false);
+});

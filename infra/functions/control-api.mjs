@@ -1,3 +1,4 @@
+import { createRobotAccess } from './robot-access.mjs';
 import { googleAdminEmail } from './club-identity.mjs';
 import { playerReleases } from './player-releases.mjs';
 import { SoftwareError, authenticatePlayer, createSoftwareRequest, publicSoftwareReport, softwareCommand } from './player-updates.mjs';
@@ -847,6 +848,7 @@ export function createHandler({
   verifyToken,
   exchangeSession,
   revokeSession,
+  robotAccess,
   listAdministrators = configuredAdministrators,
   listConvenors = async () => [],
   createConvenor,
@@ -984,8 +986,10 @@ export function createHandler({
         const users = await listConvenors();
         return response(200, {
           administrators: await listAdministrators(),
-          convenors: users
-            .map((user) => publicConvenor(user, true))
+          convenors: (await Promise.all(users.map(async user => ({
+            ...publicConvenor(user, true),
+            ...(robotAccess && { robot: await robotAccess(user) }),
+          }))))
             .filter((user) => user.username && user.name && user.phoneNumber)
             .sort((a, b) => a.name.localeCompare(b.name)),
         });
@@ -1007,6 +1011,26 @@ export function createHandler({
         return response(201, { convenor: publicConvenor(user, true) });
       }
 
+      if (method === 'PUT' && rawPath.endsWith('/robot') && robotAccess) {
+        if (actor.role !== 'admin') throw new HttpError(403, 'admin_access_required');
+        const id = convenorIdFromPath(rawPath.slice(0, -6));
+        const users = await listConvenors();
+        const user = users.find(item => item.Username === id);
+        if (!user) throw new HttpError(404, 'not_found');
+        const change = parseBody(event);
+        if (typeof change?.enabled !== 'boolean' || !Number.isSafeInteger(change.revision) ||
+            change.revision < 0 || !Array.isArray(change.deviceIds) || !Array.isArray(change.contentIds))
+          throw new HttpError(400, 'Invalid Robot permissions.');
+        if (change.enabled) {
+          const [devices, content] = await Promise.all([listDevices(), listContent()]);
+          const permitted = (ids, available) => ids.length <= 100 && new Set(ids).size === ids.length &&
+            ids.every(id => typeof id === 'string' && available.includes(id));
+          if (!permitted(change.deviceIds, devices.map(item => item.deviceId)) ||
+              !permitted(change.contentIds, content.filter(item => item.status === 'ready').map(item => item.contentId)))
+            throw new HttpError(400, 'Choose available displays and ready content.');
+        }
+        return response(200, { robot: await robotAccess(user, change) });
+      }
       const convenorId = convenorIdFromPath(rawPath);
       if (method === 'DELETE' && convenorId) {
         if (!deleteConvenor) throw new HttpError(404, 'not_found');
@@ -1382,7 +1406,7 @@ export function createHandler({
         );
       return response(404, { error: 'not_found' });
     } catch (error) {
-      if (error instanceof HttpError || error instanceof SoftwareError)
+      if (error instanceof HttpError || error instanceof SoftwareError || error.name === 'RobotAccessError')
         return response(error.statusCode, { error: error.message });
       if (error?.name === 'ConditionalCheckFailedException')
         return response(409, { error: 'software_request_changed_retry' });
@@ -1498,6 +1522,9 @@ async function revokeControlSession(token) {
 }
 
 export const defaultDependencies = {
+  robotAccess: createRobotAccess({ cognito: cognitoClient, db: documentClient,
+    pool: process.env.ROBOT_POOL, table: process.env.ROBOT_GRANTS,
+    clubPool: process.env.CONVENOR_USER_POOL_ID }),
   async saveFeedback(item) {
     try {
       await documentClient.send(new PutCommand({

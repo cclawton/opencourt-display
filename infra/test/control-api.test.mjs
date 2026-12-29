@@ -1426,3 +1426,22 @@ test('feedback accepts signed-in members and stores only verified sender identit
   assert.equal(saved.length, 1);
   assert.equal(saved[0].sender, 'member@example.test');
 });
+
+test('Robot permissions require an administrator and valid club selections', async () => {
+  const headers = { authorization: 'Bearer valid-token' };
+  const user = { Username: 'convenor_1', Attributes: [] };
+  const change = { enabled: true, revision: 0, deviceIds: [item.deviceId], contentIds: [content.contentId] };
+  const writes = [];
+  const handler = role => createHandler(dependencies({
+    verifyToken: async () => ({ role }),
+    listConvenors: async () => [user],
+    robotAccess: async (account, value) => { writes.push(account); return value; },
+  }));
+  const save = (role, body) => handler(role)(event('/admin/convenors/convenor_1/robot', headers, 'PUT', body));
+  assert.equal((await save('convenor', change)).statusCode, 403);
+  assert.equal((await save('admin', { ...change, deviceIds: ['unknown'] })).statusCode, 400);
+  assert.equal((await save('admin', { ...change, contentIds: ['unknown'] })).statusCode, 400);
+  assert.deepEqual(writes, []);
+  assert.equal((await save('admin', change)).statusCode, 200);
+  assert.deepEqual(writes, [user]);
+});
