@@ -10,7 +10,7 @@ export function createMembershipLookup({ client, tableName, club, currentConveno
       TableName: tableName,
       Key: { subject },
       ConsistentRead: true,
-      ProjectionExpression: 'enabled, #role, deviceIds, contentIds' + (currentConvenor ? ', convenor' : ''),
+      ProjectionExpression: 'enabled, #role, deviceIds, contentIds' + (currentConvenor ? ', convenor, allContent' : ''),
       ExpressionAttributeNames: { '#role': 'role' },
     }));
     if (grant?.enabled !== true || !['admin', 'convenor'].includes(grant.role)) return;
@@ -18,6 +18,7 @@ export function createMembershipLookup({ client, tableName, club, currentConveno
     for (const ids of [grant.deviceIds, grant.contentIds]) {
       if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && id.trim())) return;
     }
-    return { club, enabled: true, role: grant.role, deviceIds: grant.deviceIds, contentIds: grant.contentIds };
+    return { club, enabled: true, role: grant.role,
+      ...(grant.role === "admin" && grant.allContent === true && { allContent: true }), deviceIds: grant.deviceIds, contentIds: grant.contentIds };
   };
 }

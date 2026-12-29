@@ -30,7 +30,7 @@ function resolveSelection(device, now) {
 
 export function describeDisplay(device, grant, now = new Date()) {
   const { selection, ...schedule } = resolveSelection(device, now);
-  const visible = Boolean(selection?.contentId && grant.contentIds.includes(selection.contentId));
+  const visible = Boolean(selection?.contentId && (grant.allContent || grant.contentIds.includes(selection.contentId)));
   return {
     id: device.deviceId,
     name: device.name ?? device.displayName ?? device.deviceId,
@@ -87,7 +87,7 @@ export function createReadServer({ authorize, listDevices, getDevice, listConten
     });
   register('list_content', 'List authorised, ready library items without source URLs.', empty,
     async grant => ({ items: (await listContent(grant))
-      .filter(item => item.status === 'ready' && grant.contentIds.includes(item.contentId))
+      .filter(item => item.status === 'ready' && (grant.allContent || grant.contentIds.includes(item.contentId)))
       .map(item => ({ id: item.contentId, title: item.title, type: item.type }))
       .sort((a, b) => a.id.localeCompare(b.id)) }));
   return server;

@@ -92,6 +92,12 @@ handler.addToRolePolicy(new PolicyStatement({
     stack.formatArn({ service: 'dynamodb', resource: 'table', resourceName: table.valueAsString }))],
 }));
 handler.addToRolePolicy(new PolicyStatement({
+  actions: ['dynamodb:Scan'],
+  resources: [stack.formatArn({ service: 'dynamodb', resource: 'table', resourceName: content.valueAsString })],
+  conditions: { 'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['contentId', 'title', 'type', 'status'] },
+    Null: { 'dynamodb:Attributes': 'false' } },
+}));
+handler.addToRolePolicy(new PolicyStatement({
   actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminListGroupsForUser'],
   resources: [stack.formatArn({ service: 'cognito-idp', resource: 'userpool', resourceName: convenors.valueAsString })],
 }));
