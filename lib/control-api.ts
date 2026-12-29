@@ -122,7 +122,15 @@ export type Administrator = {
   email: string;
 };
 
+export type RobotAccess = {
+  enabled: boolean;
+  deviceIds: string[];
+  contentIds: string[];
+  revision: number;
+};
+
 export type Convenor = {
+  robot?: RobotAccess | null;
   username: string;
   name: string;
   phoneNumber?: string;
@@ -248,6 +256,12 @@ export async function createConvenor(
       body: JSON.stringify(value),
     })
   ).convenor;
+}
+
+export async function saveRobotAccess(config: RuntimeConfig, token: string, username: string, access: RobotAccess) {
+  return request<{ robot: RobotAccess }>(config, token, '/admin/convenors/' + encodeURIComponent(username) + '/robot', {
+    method: 'PUT', body: JSON.stringify(access),
+  });
 }
 
 export async function deleteConvenor(

@@ -6,7 +6,7 @@ import { createReadServer } from '../functions/robot-read.mjs';
 
 test('MCP reads enforce grants, project safe fields and recheck revocation', async t => {
   const grant = { subject: 'person', club: 'Example', role: 'convenor',
-    scopes: ['opencourt:read'], deviceIds: ['screen-one'], contentIds: ['poster'] };
+    scopes: ['opencourt/read'], deviceIds: ['screen-one'], contentIds: ['poster'] };
   const device = { deviceId: 'screen-one', revision: 8, statusTokenHash: 'secret',
     activeSelection: { contentId: 'other', name: 'private title' },
     diagnostics: { revision: 7, network: { primaryIp: 'private' } } };

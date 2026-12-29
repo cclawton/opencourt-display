@@ -25,6 +25,7 @@ export const test = base.extend<{
   actorRole: ['admin', { option: true }],
   environmentLabel: ['', { option: true }],
   room: async ({ page, baseURL, actorRole, environmentLabel }, provide) => {
+    let robot = { enabled: false, deviceIds: [], contentIds: [], revision: 0 };
     let content = titles.map((title, i) => ({
       contentId: `fixture-${i}`,
       title,
@@ -161,6 +162,10 @@ export const test = base.extend<{
           return route.fulfill({ json: { releases: [] } });
         if (method === 'GET' && url.pathname === '/admin/content')
           return route.fulfill({ json: { content } });
+        if (method === 'PUT' && url.pathname === '/admin/convenors/fixture-convenor/robot') {
+          robot = { ...body, revision: robot.revision + 1 };
+          return route.fulfill({ json: { robot } });
+        }
         if (method === 'GET' && url.pathname === '/admin/convenors')
           return route.fulfill({
             json: {
@@ -172,6 +177,7 @@ export const test = base.extend<{
                 {
                   username: 'fixture-convenor',
                   name: 'Night Convenor',
+                  robot,
                   email: 'night@example.test',
                   phoneNumber: '+61400000000',
                   enabled: true,
