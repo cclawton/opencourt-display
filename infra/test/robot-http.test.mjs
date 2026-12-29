@@ -5,7 +5,7 @@ import { createRobotHandler } from '../functions/robot-http.mjs';
 test('remote MCP rejects wrong audiences, expired tokens and revoked members', async () => {
   const resource = 'https://example.test/mcp';
   const issuer = 'https://login.example.test';
-  const claims = { iss: issuer, aud: resource, sub: 'member', scope: 'opencourt:read', exp: Math.floor(Date.now()/1000)+60 };
+  const claims = { iss: issuer, aud: resource, sub: 'member', scope: 'opencourt/read', exp: Math.floor(Date.now()/1000)+60 };
   const member = { enabled: true, role: 'admin', club: 'Example', deviceIds: [], contentIds: [] };
   const handle = createRobotHandler({ resource, issuer, verifyAccessToken: async () => claims, membership: async () => member });
   const call = () => handle(new Request(resource, {

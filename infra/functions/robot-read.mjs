@@ -28,7 +28,7 @@ export function createReadServer({ authorize, listDevices, getDevice, listConten
     server.registerTool(name, { description, inputSchema, annotations: readOnly }, async input => {
       try {
         const grant = await authorize();
-        if (!grant?.subject || !grant.club || !Array.isArray(grant.scopes) || !grant.scopes.includes('opencourt:read') ||
+        if (!grant?.subject || !grant.club || !Array.isArray(grant.scopes) || !grant.scopes.includes('opencourt/read') ||
             !['admin', 'convenor'].includes(grant.role) ||
             !Array.isArray(grant.deviceIds) || !Array.isArray(grant.contentIds))
           return failure('Access denied');
@@ -47,7 +47,7 @@ export function createReadServer({ authorize, listDevices, getDevice, listConten
   register('get_connection', 'Identify the connected club and permissions.', empty,
     grant => ({ club: grant.club, role: grant.role, access: 'read-only' }));
   register('list_displays', 'List authorised displays and their intended content. A heartbeat does not verify the screen.', empty,
-    async grant => ({ displays: (await listDevices())
+    async grant => ({ displays: (await listDevices(grant))
       .filter(device => grant.deviceIds.includes(device.deviceId))
       .map(device => describeDisplay(device, grant)).sort((a, b) => a.id.localeCompare(b.id)) }));
   register('get_display_status', 'Compare desired and reported revisions for a display. Physical output is unverified.',
@@ -57,7 +57,7 @@ export function createReadServer({ authorize, listDevices, getDevice, listConten
       if (device?.deviceId === deviceId) return { display: describeDisplay(device, grant) };
     });
   register('list_content', 'List authorised, ready library items without source URLs.', empty,
-    async grant => ({ items: (await listContent())
+    async grant => ({ items: (await listContent(grant))
       .filter(item => item.status === 'ready' && grant.contentIds.includes(item.contentId))
       .map(item => ({ id: item.contentId, title: item.title, type: item.type }))
       .sort((a, b) => a.id.localeCompare(b.id)) }));
