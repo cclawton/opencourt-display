@@ -15,7 +15,7 @@ for (const [key, value] of Object.entries({
   Application: 'OpenCourt Display', Club: club.valueAsString, OperationalOwner: owner.valueAsString,
   DeploymentStage: 'pilot', ManagedBy: 'AWS CDK', MigrationTarget: 'club-owned-aws-account',
   Repository: 'github.com/cclawton/opencourt-display', DataClassification: 'private-member-grants',
-})) cdk.Tags.of(stack).add(key, value);
+})) cdk.Tags.of(stack).add(key, value, { excludeResourceTypes: ['aws:cdk:stack'] });
 
 const pool = new auth.UserPool(stack, 'Members', {
   selfSignUpEnabled: false, signInAliases: { email: true }, deletionProtection: true,
