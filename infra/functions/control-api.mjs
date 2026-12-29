@@ -1,3 +1,4 @@
+import { googleAdminEmail } from './club-identity.mjs';
 import { playerReleases } from './player-releases.mjs';
 import { SoftwareError, authenticatePlayer, createSoftwareRequest, publicSoftwareReport, softwareCommand } from './player-updates.mjs';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
@@ -1400,22 +1401,8 @@ async function verifyGoogleToken(idToken) {
       audience: process.env.GOOGLE_OAUTH_CLIENT_ID,
     });
     const payload = ticket.getPayload();
-    const email = payload?.email?.toLowerCase();
-    const allowedEmails = new Set(
-      (process.env.COMMITTEE_ADMIN_EMAILS ?? '')
-        .split(',')
-        .map((value) => value.trim().toLowerCase())
-        .filter(Boolean),
-    );
-    const requiredDomain = (process.env.GOOGLE_HOSTED_DOMAIN ?? '')
-      .trim()
-      .toLowerCase();
-    if (!payload?.sub || !email || payload.email_verified !== true)
-      throw new HttpError(403, 'account_not_authorised');
-    if (requiredDomain && payload.hd?.toLowerCase() !== requiredDomain)
-      throw new HttpError(403, 'account_not_authorised');
-    if (!allowedEmails.has(email))
-      throw new HttpError(403, 'account_not_authorised');
+    const email = googleAdminEmail(payload, process.env);
+    if (!email) throw new HttpError(403, 'account_not_authorised');
     return {
       sub: payload.sub,
       email,
