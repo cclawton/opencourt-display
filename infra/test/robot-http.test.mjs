@@ -23,6 +23,12 @@ test('remote MCP rejects wrong audiences, expired tokens and revoked members', a
   claims.client_id = 'other';
   assert.equal((await call()).status, 401);
   claims.client_id = 'robot';
+  claims.aud = resource;
+  claims.scope = resource + "/read";
+  assert.equal((await call()).status, 200);
+  delete claims.aud;
+  assert.equal((await call()).status, 401);
+  claims.scope = "opencourt/read";
   claims.aud = issuer;
   assert.equal((await call()).status, 401);
   claims.aud = resource;

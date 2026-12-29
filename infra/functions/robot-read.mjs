@@ -22,10 +22,10 @@ function describeDisplay(device, grant) {
 }
 
 // The host must verify a fresh, audience-bound grant on every call.
-export function createReadServer({ authorize, listDevices, getDevice, listContent }) {
+export function createReadServer({ authorize, listDevices, getDevice, listContent, oauthScope = 'opencourt/read' }) {
   const server = new McpServer({ name: 'OpenCourt', version: '0.1.0' });
   function register(name, description, inputSchema, read) {
-    const securitySchemes = [{ type: 'oauth2', scopes: ['opencourt/read'] }];
+    const securitySchemes = [{ type: 'oauth2', scopes: [oauthScope] }];
     server.registerTool(name, { description, inputSchema, annotations: readOnly,
       _meta: { securitySchemes } }, async input => {
       try {
