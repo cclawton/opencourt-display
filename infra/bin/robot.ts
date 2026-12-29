@@ -19,7 +19,7 @@ for (const [key, value] of Object.entries({
 
 const pool = new auth.UserPool(stack, 'Members', {
   selfSignUpEnabled: false, signInAliases: { email: true }, deletionProtection: true,
-  mfa: auth.Mfa.REQUIRED, mfaSecondFactor: { otp: true, sms: false },
+  mfa: auth.Mfa.OFF,
   removalPolicy: cdk.RemovalPolicy.RETAIN,
 });
 pool.addDomain('Login', { cognitoDomain: { domainPrefix: 'opencourt-robot-' + stack.account } });
