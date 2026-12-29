@@ -5,6 +5,19 @@ const identifier = z.string().regex(/^[a-z0-9][a-z0-9-]{1,63}$/);
 const empty = z.strictObject({});
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
+function displaySummary(displays) {
+  const cell = value => String(value).replace(/[|\r\n]/g, ' ');
+  const rows = displays.map(display => {
+    const mode = display.assignment === 'schedule_fallback' ? 'Schedule (fallback)' :
+      display.assignment === 'schedule_slot' ? 'Schedule (active slot)' :
+      display.mode === 'manual' ? 'Manual' : display.mode;
+    return [display.name, mode, display.desiredTitle ?? display.contentStatus, display.lastConnectedAt ?? 'Unknown']
+      .map(cell).join(' | ');
+  });
+  return ['Display | Mode | Assigned content | Last connected (UTC)', '--- | --- | --- | ---', ...rows,
+    'Configured assignments only. Physical output is unverified.'].join('\n');
+}
+
 function resolveSelection(device, now) {
   if (device.mode !== 'schedule') return { selection: device.activeSelection, assignment: 'manual' };
   const schedule = device.schedule;
@@ -64,7 +77,7 @@ export function createReadServer({ authorize, listDevices, getDevice, listConten
         const data = await read(grant, input);
         if (!data) return failure('Display unavailable');
         const result = { asOf: new Date().toISOString(), ...data };
-        return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
+        return { structuredContent: result, content: [{ type: 'text', text: result.displays ? displaySummary(result.displays) : JSON.stringify(result) }] };
       } catch {
         return failure('Unable to read OpenCourt. Try again.');
       }
@@ -75,7 +88,7 @@ export function createReadServer({ authorize, listDevices, getDevice, listConten
   }
   register('get_connection', 'Identify the connected club and permissions.', empty,
     grant => ({ club: grant.club, role: grant.role, access: 'read-only' }));
-  register('list_displays', 'List authorised displays and their intended content. A heartbeat does not verify the screen.', empty,
+  register('list_displays', 'Show each display by name with Mode, assigned content and last connection in the same table. Distinguish scheduled slots from fallback content.', empty,
     async grant => ({ displays: (await listDevices(grant))
       .filter(device => grant.deviceIds.includes(device.deviceId))
       .map(device => describeDisplay(device, grant)).sort((a, b) => a.id.localeCompare(b.id)) }));

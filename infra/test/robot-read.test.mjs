@@ -31,6 +31,8 @@ test('MCP reads enforce grants, project safe fields and recheck revocation', asy
   const call = (name, args = {}) => client.callTool({ name, arguments: args });
   const result = await call('list_displays');
   assert.equal(result.structuredContent.displays.length, 1);
+  assert.match(result.content[0].text, /Display \| Mode \| Assigned content/);
+  assert.match(result.content[0].text, /screen-one \| unknown \| not_authorised/);
   assert.equal(result.structuredContent.displays[0].reportedRevision, 7);
   assert.equal(result.structuredContent.displays[0].visualStatus, 'unverified');
   assert.doesNotMatch(JSON.stringify(result), /secret|private|screen-two/);

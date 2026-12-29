@@ -18,6 +18,13 @@ const verifier = CognitoJwtVerifier.create({ userPoolId: POOL, clientId: [CLIENT
 async function read(TableName, Key) {
   return (await client.send(new GetCommand({ TableName, Key, ConsistentRead: true }))).Item;
 }
+const labels = JSON.parse(process.env.DISPLAY_NAMES ?? '{}');
+async function getDevice(deviceId) {
+  const device = await read(DEVICES, { deviceId });
+  if (!device) return;
+  const label = labels[deviceId];
+  return typeof label === 'string' && label.trim() ? { ...device, name: label.trim() } : device;
+}
 async function listContent(grant) {
   if (!grant.allContent)
     return (await Promise.all(grant.contentIds.map(contentId => read(CONTENT, { contentId })))).filter(Boolean);
@@ -34,8 +41,8 @@ export async function handler(event) {
   const handle = createRobotHandler({
     resource: origin + '/mcp', issuer, membership, dedicatedClientId: [CLIENT, CHATGPT_CLIENT],
     verifyAccessToken: token => verifier.verify(token),
-    getDevice: deviceId => read(DEVICES, { deviceId }),
-    listDevices: grant => Promise.all(grant.deviceIds.map(deviceId => read(DEVICES, { deviceId }))).then(rows => rows.filter(Boolean)),
+    getDevice,
+    listDevices: grant => Promise.all(grant.deviceIds.map(getDevice)).then(rows => rows.filter(Boolean)),
     listContent,
   });
   const response = await handle(new Request(origin + event.rawPath, {

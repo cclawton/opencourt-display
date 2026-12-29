@@ -78,13 +78,14 @@ const grants = new db.Table(stack, 'Grants', {
   billingMode: db.BillingMode.PAY_PER_REQUEST, deletionProtection: true,
   removalPolicy: cdk.RemovalPolicy.RETAIN, encryption: db.TableEncryption.DEFAULT,
 });
+const labels = new cdk.CfnParameter(stack, 'DisplayNames', { default: '{}' });
 const devices = new cdk.CfnParameter(stack, 'Devices');
 const content = new cdk.CfnParameter(stack, 'Content');
 const handler = new NodejsFunction(stack, 'Reader', {
   entry: 'functions/robot-lambda.mjs', runtime: lambda.Runtime.NODEJS_22_X,
   timeout: cdk.Duration.seconds(12), reservedConcurrentExecutions: 2,
   logGroup: new cdk.aws_logs.LogGroup(stack, "ReaderLogs", { retention: cdk.aws_logs.RetentionDays.ONE_WEEK }),
-  environment: { CONVENOR_POOL: convenors.valueAsString, CLUB: club.valueAsString, GRANTS: grants.tableName, DEVICES: devices.valueAsString,
+  environment: { DISPLAY_NAMES: labels.valueAsString, CONVENOR_POOL: convenors.valueAsString, CLUB: club.valueAsString, GRANTS: grants.tableName, DEVICES: devices.valueAsString,
     CONTENT: content.valueAsString, POOL: pool.userPoolId, CLIENT: client.userPoolClientId, CHATGPT_CLIENT: chatGpt.userPoolClientId },
 });
 handler.addToRolePolicy(new PolicyStatement({
