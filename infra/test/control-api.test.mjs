@@ -1409,3 +1409,20 @@ test('refresh resolves the latest image for the selected manual content', async 
   assert.equal(updated.source.url, 'replacement.jpg');
   assert.equal(updated.activeSelection.contentId, 'board');
 });
+
+test('feedback accepts signed-in members and stores only verified sender identity', async () => {
+  const saved = [];
+  const handler = createHandler(dependencies({
+    verifyToken: async () => ({ email: 'member@example.test', role: 'convenor' }),
+    saveFeedback: async value => saved.push(value),
+  }));
+  const send = (body, headers = { authorization: 'Bearer valid-token' }) =>
+    handler(event('/admin/feedback', headers, 'POST', body));
+  const input = { id: 'fe19c0c9-e518-4b6b-8c02-315640e0dd6e', category: 'suggestion', message: 'More layouts' };
+  assert.equal((await send(input, {})).statusCode, 401);
+  assert.equal((await send({ ...input, message: '  ' })).statusCode, 400);
+  assert.equal((await send({ ...input, message: 'x'.repeat(2001) })).statusCode, 400);
+  assert.equal((await send({ ...input, sender: 'spoofed' })).statusCode, 201);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].sender, 'member@example.test');
+});

@@ -485,3 +485,13 @@ export async function uploadContentImage(
   );
   return completed.content;
 }
+
+export function submitFeedback(config: RuntimeConfig, token: string, feedback: {
+  id: string;
+  category: string;
+  message: string;
+}) {
+  return request<{ accepted: boolean }>(config, token, '/admin/feedback', {
+    method: 'POST', body: JSON.stringify(feedback),
+  });
+}

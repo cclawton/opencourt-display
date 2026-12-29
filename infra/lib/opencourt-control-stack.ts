@@ -12,6 +12,8 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as lambdaNodejs from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import * as sources from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as ses from 'aws-cdk-lib/aws-ses';
 import type { Construct } from 'constructs';
 
@@ -204,6 +206,51 @@ export class OpenCourtControlStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.RETAIN,
       encryption: dynamodb.TableEncryption.AWS_MANAGED,
     });
+
+    const feedback = new dynamodb.Table(this, 'Feedback', {
+      tableName: cdk.Fn.join('-', [resourcePrefix, 'feedback']),
+      partitionKey: { name: 'id', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      stream: dynamodb.StreamViewType.NEW_IMAGE,
+      deletionProtection: true,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    cdk.Tags.of(feedback).add('DataClassification', 'private-member-feedback', { priority: 200 });
+    const notifications = new sns.Topic(this, 'FeedbackNotifications');
+    new sns.CfnSubscription(this, 'FeedbackRecipient', {
+      topicArn: notifications.topicArn,
+      protocol: 'email',
+      endpoint: billingAlertEmail.valueAsString,
+    });
+    const notifier = new lambda.Function(this, 'FeedbackNotifier', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      architecture: lambda.Architecture.ARM_64,
+      handler: 'index.handler',
+      timeout: cdk.Duration.seconds(15),
+      logGroup: new logs.LogGroup(this, 'FeedbackLogs', { retention: logs.RetentionDays.TWO_WEEKS }),
+      environment: { TOPIC: notifications.topicArn },
+      code: lambda.Code.fromInline(`
+        const { SNSClient, PublishCommand } = require('@aws-sdk/client-sns');
+        const sns = new SNSClient({});
+        exports.handler = async ({ Records }) => {
+          for (const record of Records) {
+            if (record.eventName !== 'INSERT') continue;
+            const item = record.dynamodb.NewImage;
+            await sns.send(new PublishCommand({
+              TopicArn: process.env.TOPIC,
+              Subject: 'OpenCourt feedback - ' + item.category.S,
+              Message: [item.message.S, '', item.sender.S, item.createdAt.S, item.id.S].join('\\n'),
+            }));
+          }
+        };
+      `),
+    });
+    notifications.grantPublish(notifier);
+    notifier.addEventSource(new sources.DynamoEventSource(feedback, {
+      startingPosition: lambda.StartingPosition.TRIM_HORIZON,
+      batchSize: 1,
+      retryAttempts: 3,
+    }));
 
     const assetTable = new dynamodb.Table(this, 'DisplayAssets', {
       tableName: cdk.Fn.join('-', [resourcePrefix, 'display-assets']),
@@ -414,6 +461,7 @@ export class OpenCourtControlStack extends cdk.Stack {
         DEVICE_CONFIG_TABLE: table.tableName,
         PROGRAMME_TABLE: programmeTable.tableName,
         AUDIT_TABLE: auditTable.tableName,
+        FEEDBACK_TABLE: feedback.tableName,
         ASSET_TABLE: assetTable.tableName,
         CONTENT_TABLE: contentTable.tableName,
         SESSION_TABLE: sessionTable.tableName,
@@ -487,6 +535,7 @@ export class OpenCourtControlStack extends cdk.Stack {
       }),
     );
     auditTable.grant(controlApi, 'dynamodb:PutItem');
+    feedback.grant(controlApi, 'dynamodb:PutItem');
     controlApi.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['dynamodb:TransactWriteItems'],

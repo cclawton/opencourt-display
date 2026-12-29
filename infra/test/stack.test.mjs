@@ -74,7 +74,7 @@ test('control API can read and transactionally update the device configuration',
   template.hasResourceProperties('AWS::DynamoDB::Table', {
     TimeToLiveSpecification: { AttributeName: 'expiresAt', Enabled: true },
   });
-  assert.equal(Object.keys(tables).length, 6);
+  assert.equal(Object.keys(tables).length, 7);
   template.hasResourceProperties('AWS::Cognito::UserPool', {
     AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },
     DeletionProtection: 'ACTIVE',

@@ -16,6 +16,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 
+import { Feedback } from '@/components/feedback';
 import { PlayerSoftwareUpdate } from '@/components/player-software-update';
 import { ImageSlideshowEditor } from '@/components/image-slideshow-editor';
 import { GoogleSignIn, signOutGoogle } from '@/components/google-sign-in';
@@ -744,6 +745,8 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
               </span>
             )}
           </div>
+          <div className="flex gap-2">
+          {token && <Feedback config={config} token={token} />}
           <Button
             className="border-white/20 bg-transparent text-white hover:bg-white/10"
             onClick={() => {
@@ -764,6 +767,7 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
           >
             Sign out
           </Button>
+          </div>
         </div>
       </header>
 
