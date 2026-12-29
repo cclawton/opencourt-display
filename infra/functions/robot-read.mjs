@@ -5,14 +5,41 @@ const identifier = z.string().regex(/^[a-z0-9][a-z0-9-]{1,63}$/);
 const empty = z.strictObject({});
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
-function describeDisplay(device, grant) {
-  const selection = device.activeSelection;
-  const visible = grant.contentIds.includes(selection?.contentId);
+function resolveSelection(device, now) {
+  if (device.mode !== 'schedule') return { selection: device.activeSelection, assignment: 'manual' };
+  const schedule = device.schedule;
+  if (!schedule?.timezone || !Array.isArray(schedule.entries)) return { assignment: 'schedule_unavailable' };
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: schedule.timezone, weekday: 'long', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(now);
+    const { weekday, hour, minute } = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    const time = hour + ':' + minute;
+    const slot = schedule.entries.find(entry => entry.day === weekday &&
+      entry.startTime <= time && time < entry.endTime);
+    return {
+      selection: slot ?? schedule.fallback,
+      assignment: slot ? 'schedule_slot' : 'schedule_fallback',
+      ...(slot && { slot: { day: weekday, startTime: slot.startTime, endTime: slot.endTime } }),
+      timezone: schedule.timezone,
+    };
+  } catch {
+    return { assignment: 'schedule_unavailable' };
+  }
+}
+
+export function describeDisplay(device, grant, now = new Date()) {
+  const { selection, ...schedule } = resolveSelection(device, now);
+  const visible = Boolean(selection?.contentId && grant.contentIds.includes(selection.contentId));
   return {
     id: device.deviceId,
     name: device.name ?? device.displayName ?? device.deviceId,
     mode: device.mode ?? 'unknown',
     desiredRevision: device.revision,
+    ...schedule,
+    contentStatus: !selection ? 'assignment_unavailable' :
+      !selection.contentId ? 'no_library_id' : !visible ? 'not_authorised' :
+      selection.name ? 'assigned' : 'title_unavailable',
     desiredContentId: visible ? selection.contentId : null,
     desiredTitle: visible ? selection.name ?? null : null,
     lastConnectedAt: device.lastConnectedAt ?? null,

@@ -42,3 +42,21 @@ test('MCP reads enforce grants, project safe fields and recheck revocation', asy
   grant.scopes = [];
   assert.equal((await call('list_displays')).isError, true);
 });
+
+test('Melbourne schedule uses inclusive start, exclusive end, and hides ungranted titles', async () => {
+  const { describeDisplay } = await import('../functions/robot-read.mjs');
+  const device = { mode: 'schedule', schedule: {
+    timezone: 'Australia/Melbourne',
+    fallback: { contentId: 'fallback', name: 'Fallback' },
+    entries: [{ day: 'Wednesday', startTime: '18:00', endTime: '21:15',
+      contentId: 'night', name: 'Night', source: { url: 'private' } }],
+  }};
+  const at = (time, contentIds) => describeDisplay(device, { contentIds }, new Date('2026-12-30T' + time + ':00+11:00'));
+  assert.equal(at('17:59', ['fallback']).desiredTitle, 'Fallback');
+  assert.equal(at('18:00', ['night']).desiredTitle, 'Night');
+  assert.equal(at('21:15', ['fallback']).assignment, 'schedule_fallback');
+  const hidden = at('19:00', []);
+  assert.equal(hidden.contentStatus, 'not_authorised');
+  assert.equal(hidden.desiredTitle, null);
+  assert.doesNotMatch(JSON.stringify(hidden), /private|Night|night/);
+});
