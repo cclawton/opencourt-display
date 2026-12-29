@@ -25,7 +25,9 @@ function describeDisplay(device, grant) {
 export function createReadServer({ authorize, listDevices, getDevice, listContent }) {
   const server = new McpServer({ name: 'OpenCourt', version: '0.1.0' });
   function register(name, description, inputSchema, read) {
-    server.registerTool(name, { description, inputSchema, annotations: readOnly }, async input => {
+    const securitySchemes = [{ type: 'oauth2', scopes: ['opencourt/read'] }];
+    server.registerTool(name, { description, inputSchema, annotations: readOnly,
+      _meta: { securitySchemes } }, async input => {
       try {
         const grant = await authorize();
         if (!grant?.subject || !grant.club || !Array.isArray(grant.scopes) || !grant.scopes.includes('opencourt/read') ||
