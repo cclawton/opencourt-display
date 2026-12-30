@@ -48,12 +48,16 @@ const google = new auth.UserPoolIdentityProviderGoogle(stack, 'Google', {
 pool.addDomain('Login', { managedLoginVersion: auth.ManagedLoginVersion.NEWER_MANAGED_LOGIN, cognitoDomain: { domainPrefix: 'opencourt-robot-' + stack.account } });
 const scope = new auth.ResourceServerScope({ scopeName: 'read', scopeDescription: 'Read authorised displays' });
 const server = pool.addResourceServer('Robot', { identifier: 'opencourt', scopes: [scope] });
-function addClient(name: string, callback: string) {
+const endpoint = new cdk.CfnParameter(stack, 'RobotResource', {
+  allowedPattern: 'https://[a-z0-9]+[.]lambda-url[.]ap-southeast-2[.]on[.]aws/mcp',
+});
+const bound = pool.addResourceServer('EndpointResource', { userPoolResourceServerName: 'OpenCourt Robot', identifier: endpoint.valueAsString, scopes: [scope] });
+function addClient(name: string, callback: string, resourceServer: auth.UserPoolResourceServer) {
   const appClient = pool.addClient(name, {
     supportedIdentityProviders: [auth.UserPoolClientIdentityProvider.COGNITO, auth.UserPoolClientIdentityProvider.GOOGLE],
   preventUserExistenceErrors: true, accessTokenValidity: cdk.Duration.minutes(15),
   refreshTokenValidity: cdk.Duration.days(1), authFlows: {},
-  oAuth: { flows: { authorizationCodeGrant: true }, scopes: [auth.OAuthScope.resourceServer(server, scope)],
+  oAuth: { flows: { authorizationCodeGrant: true }, scopes: [auth.OAuthScope.resourceServer(resourceServer, scope)],
     callbackUrls: [callback] },
   });
   appClient.node.addDependency(google);
@@ -64,28 +68,35 @@ function addClient(name: string, callback: string) {
   });
   return appClient;
 }
-const client = addClient('Claude', 'https://claude.ai/api/mcp/auth_callback');
+const client = addClient('Claude', 'https://claude.ai/api/mcp/auth_callback', bound);
 const callback = new cdk.CfnParameter(stack, 'ChatGptCallback', {
   allowedPattern: 'https://chatgpt[.]com/connector/oauth/[a-zA-Z0-9_-]+',
 });
-const chatGpt = addClient('ChatGpt', callback.valueAsString);
+const chatGpt = addClient('ChatGpt', callback.valueAsString, server);
 const grants = new db.Table(stack, 'Grants', {
   partitionKey: { name: 'subject', type: db.AttributeType.STRING },
   billingMode: db.BillingMode.PAY_PER_REQUEST, deletionProtection: true,
   removalPolicy: cdk.RemovalPolicy.RETAIN, encryption: db.TableEncryption.DEFAULT,
 });
+const labels = new cdk.CfnParameter(stack, 'DisplayNames', { default: '{}' });
 const devices = new cdk.CfnParameter(stack, 'Devices');
 const content = new cdk.CfnParameter(stack, 'Content');
 const handler = new NodejsFunction(stack, 'Reader', {
   entry: 'functions/robot-lambda.mjs', runtime: lambda.Runtime.NODEJS_22_X,
   timeout: cdk.Duration.seconds(12), reservedConcurrentExecutions: 2,
   logGroup: new cdk.aws_logs.LogGroup(stack, "ReaderLogs", { retention: cdk.aws_logs.RetentionDays.ONE_WEEK }),
-  environment: { CONVENOR_POOL: convenors.valueAsString, CLUB: club.valueAsString, GRANTS: grants.tableName, DEVICES: devices.valueAsString,
+  environment: { DISPLAY_NAMES: labels.valueAsString, CONVENOR_POOL: convenors.valueAsString, CLUB: club.valueAsString, GRANTS: grants.tableName, DEVICES: devices.valueAsString,
     CONTENT: content.valueAsString, POOL: pool.userPoolId, CLIENT: client.userPoolClientId, CHATGPT_CLIENT: chatGpt.userPoolClientId },
 });
 handler.addToRolePolicy(new PolicyStatement({
   actions: ['dynamodb:GetItem'], resources: [grants.tableArn, ...[devices, content].map(table =>
     stack.formatArn({ service: 'dynamodb', resource: 'table', resourceName: table.valueAsString }))],
+}));
+handler.addToRolePolicy(new PolicyStatement({
+  actions: ['dynamodb:Scan'],
+  resources: [stack.formatArn({ service: 'dynamodb', resource: 'table', resourceName: content.valueAsString })],
+  conditions: { 'ForAllValues:StringEquals': { 'dynamodb:Attributes': ['contentId', 'title', 'type', 'status'] },
+    Null: { 'dynamodb:Attributes': 'false' } },
 }));
 handler.addToRolePolicy(new PolicyStatement({
   actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminListGroupsForUser'],
