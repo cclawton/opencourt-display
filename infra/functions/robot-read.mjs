@@ -46,7 +46,7 @@ export function describeDisplay(device, grant, now = new Date()) {
   const visible = Boolean(selection?.contentId && (grant.allContent || grant.contentIds.includes(selection.contentId)));
   return {
     id: device.deviceId,
-    name: device.name ?? device.displayName ?? device.deviceId,
+    name: device.displayName ?? device.name ?? device.deviceId,
     mode: device.mode ?? 'unknown',
     desiredRevision: device.revision,
     ...schedule,

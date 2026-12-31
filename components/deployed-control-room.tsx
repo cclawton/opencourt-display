@@ -42,6 +42,7 @@ import {
   deleteConvenor,
   deleteControlRoomSession,
   issueDeviceAction,
+  renameDevice,
   loadControlRoomState,
   listManagedUsers,
   listPublicConvenors,
@@ -336,11 +337,24 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
     (item) => item.username === selectedConvenor,
   );
 
-  function deviceName(item: RemoteDevice) {
+  function baseName(item: RemoteDevice) {
     return (
+      item.displayName ??
       config.devices.find((configured) => configured.deviceId === item.deviceId)
-        ?.name ?? item.deviceId
+        ?.name ??
+      item.deviceId
     );
+  }
+
+  function deviceName(item: RemoteDevice) {
+    const name = baseName(item);
+    return devices.some(
+      (other) =>
+        other.deviceId !== item.deviceId &&
+        baseName(other).toLowerCase() === name.toLowerCase(),
+    )
+      ? `${name} (${item.deviceId})`
+      : name;
   }
 
   function contentShownBy(item: RemoteContent) {
@@ -829,10 +843,7 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {devices.map((item) => {
-                const name =
-                  config.devices.find(
-                    (configured) => configured.deviceId === item.deviceId,
-                  )?.name ?? item.deviceId;
+                const name = deviceName(item);
                 return (
                   <button
                     className={`min-w-0 rounded-xl bg-white p-4 text-left ring-2 transition ${device?.deviceId === item.deviceId ? 'ring-club-green' : 'ring-transparent hover:ring-club-green/25'}`}
@@ -840,7 +851,7 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
                     onClick={() => selectDevice(item)}
                     type="button"
                   >
-                    <span className="flex items-center gap-2 font-bold">
+                    <span className="flex items-center gap-2 font-bold [overflow-wrap:anywhere]">
                       <Monitor className="size-5 shrink-0 text-club-green" /> <span className="min-w-0 break-words">{name}</span>
                     </span>
                     <span className="mt-1 block text-sm text-court-ink/55">
@@ -854,15 +865,41 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
             </div>
             <Card className="border-0 bg-white ring-0">
               <CardHeader>
-                <div className="flex items-start justify-between gap-4">
-                  <CardTitle className="flex items-center gap-2 text-xl">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <CardTitle className="flex items-center gap-2 text-xl [overflow-wrap:anywhere]">
                     <Monitor className="text-club-green" />{' '}
-                    {config.devices.find(
-                      (item) => item.deviceId === device?.deviceId,
-                    )?.name ?? device?.deviceId}
+                    {device && deviceName(device)}
                   </CardTitle>
+                  {actor?.role === 'admin' && device && token && (
+                    <Button
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => {
+                        const name = window
+                          .prompt('Display name', baseName(device))
+                          ?.trim();
+                        if (name === undefined || name === baseName(device))
+                          return;
+                        if (!name || name.length > 80) {
+                          setError('Enter a display name of 1–80 characters.');
+                          return;
+                        }
+                        void run(
+                          () =>
+                            renameDevice(config, token, device.deviceId, name),
+                          'Display renamed.',
+                        );
+                      }}
+                    >
+                      Rename display
+                    </Button>
+                  )}
                   <Button
-                    aria-label={`${config.devices.find((item) => item.deviceId === device?.deviceId)?.name ?? device?.deviceId} information`}
+                    aria-label={
+                      device
+                        ? `${deviceName(device)} information`
+                        : 'Display information'
+                    }
                     onClick={() => setShowDiagnostics((visible) => !visible)}
                     size="icon"
                     variant="outline"
@@ -964,7 +1001,7 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
                       {actor?.role === 'admin' && token && device && (
                         <div className="mt-4"><PlayerSoftwareUpdate key={device.deviceId} config={config} token={token}
                           deviceId={device.deviceId}
-                          displayName={config.devices.find(item => item.deviceId === device.deviceId)?.name ?? device.deviceId} /></div>
+                          displayName={deviceName(device)} /></div>
                       )}
                     </div>
                   </div>

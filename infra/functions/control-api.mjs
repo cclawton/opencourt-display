@@ -318,6 +318,7 @@ async function validateSchedule(body, getContent) {
 function adminDevice(item) {
   return {
     ...publicConfig(item),
+    displayName: item.displayName ?? null,
     activeSelection: item.activeSelection ?? null,
     override: item.override ?? null,
     updatedAt: item.updatedAt ?? null,
@@ -609,8 +610,8 @@ function requireSourceCapability(device, source) {
     }
     const configuredName = configuredNames?.[device.deviceId];
     const name =
-      device.name ||
       device.displayName ||
+      device.name ||
       (typeof configuredName === 'string' ? configuredName : device.deviceId);
     throw new HttpError(
       409,
@@ -845,6 +846,7 @@ export function createHandler({
   saveFeedback,
   listDevices,
   updateDevice,
+  renameDevice,
   verifyToken,
   exchangeSession,
   revokeSession,
@@ -1307,6 +1309,35 @@ export function createHandler({
         });
       }
 
+      if (method === 'PUT' && adminDeviceId) {
+        if (actor.role !== 'admin')
+          throw new HttpError(403, 'admin_access_required');
+        const { displayName: value } = parseBody(event);
+        const displayName = typeof value === 'string' ? value.trim() : '';
+        if (
+          !displayName ||
+          displayName.length > 80 ||
+          /[\p{Cc}\p{Cf}]/u.test(displayName)
+        )
+          throw new HttpError(400, 'invalid_display_name');
+        const current = await getDevice(adminDeviceId);
+        if (!current) return response(404, { error: 'device_not_found' });
+        if (current.displayName !== displayName) {
+          await renameDevice({
+            deviceId: current.deviceId,
+            changedAt: `${now()}#${randomUUID()}`,
+            action: 'rename_display',
+            actorEmail: actor.email,
+            actorSubject: actor.sub,
+            previousName: current.displayName ?? null,
+            displayName,
+          });
+        }
+        return response(200, {
+          device: adminDevice({ ...current, displayName }),
+        });
+      }
+
       const scheduleDeviceId = deviceIdFromSchedulePath(rawPath);
       if (method === 'PUT' && scheduleDeviceId) {
         const [current, schedule] = await Promise.all([
@@ -1727,9 +1758,40 @@ export const defaultDependencies = {
       }),
     );
   },
+  async renameDevice(audit) {
+    const { deviceId, previousName, displayName } = audit;
+    await documentClient.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Update: {
+              TableName: process.env.DEVICE_CONFIG_TABLE,
+              Key: { deviceId },
+              UpdateExpression: 'SET displayName = :name',
+              ConditionExpression:
+                previousName === null
+                  ? 'attribute_exists(deviceId) AND attribute_not_exists(displayName)'
+                  : 'displayName = :previous',
+              ExpressionAttributeValues:
+                previousName === null
+                  ? { ':name': displayName }
+                  : { ':name': displayName, ':previous': previousName },
+            },
+          },
+          {
+            Put: {
+              TableName: process.env.AUDIT_TABLE,
+              Item: audit,
+              ConditionExpression: 'attribute_not_exists(changedAt)',
+            },
+          },
+        ],
+      }),
+    );
+  },
   async updateDevice({ previousRevision, item, audit }) {
     // Content changes must not overwrite concurrent device health/software reports.
-    const protectedFields = new Set(['deviceId', 'statusTokenHash', 'diagnostics',
+    const protectedFields = new Set(['deviceId', 'displayName', 'statusTokenHash', 'diagnostics',
       'lastConnectedAt', 'softwareUpdate', 'softwareReport']);
     const fields = Object.keys(item).filter(key => !protectedFields.has(key));
     const names = Object.fromEntries(fields.map((key, i) => [`#field${i}`, key]));

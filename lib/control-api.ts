@@ -26,6 +26,7 @@ export type DisplaySource =
   | { type: 'image_slideshow'; slides: ImageSource[]; durationSeconds: number };
 
 export type RemoteDevice = {
+  displayName?: string | null;
   capabilities?: { local_image_slideshow?: number; remote_player_updates?: number };
   softwareUpdate?: { request: string; release: string; requestedAt: string; expiresAt: string; action?: 'update' | 'rollback' } | null;
   softwareReport?: { request: string; status: 'downloading' | 'checking' | 'restarting' | 'complete' | 'failed'; activeRelease: string | null; reportedAt: string } | null;
@@ -274,6 +275,20 @@ export async function deleteConvenor(
     token,
     `/admin/convenors/${encodeURIComponent(username)}`,
     { method: 'DELETE' },
+  );
+}
+
+export async function renameDevice(
+  config: RuntimeConfig,
+  token: string,
+  deviceId: string,
+  displayName: string,
+) {
+  await request<{ device: RemoteDevice }>(
+    config,
+    token,
+    `/admin/devices/${encodeURIComponent(deviceId)}`,
+    { method: 'PUT', body: JSON.stringify({ displayName }) },
   );
 }
 
