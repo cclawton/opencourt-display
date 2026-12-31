@@ -305,6 +305,7 @@ async function validateSchedule(body, getContent) {
 function adminDevice(item) {
   return {
     ...publicConfig(item),
+    displayName: item.displayName ?? null,
     activeSelection: item.activeSelection ?? null,
     override: item.override ?? null,
     updatedAt: item.updatedAt ?? null,
@@ -666,6 +667,7 @@ export function createHandler({
   deleteContent,
   listDevices,
   updateDevice,
+  renameDevice,
   verifyToken,
   exchangeSession,
   revokeSession,
@@ -1013,6 +1015,35 @@ export function createHandler({
         return response(200, {
           device: adminDevice(item),
           actor: { email: actor.email, name: actor.name },
+        });
+      }
+
+      if (method === 'PUT' && adminDeviceId) {
+        if (actor.role !== 'admin')
+          throw new HttpError(403, 'admin_access_required');
+        const { displayName: value } = parseBody(event);
+        const displayName = typeof value === 'string' ? value.trim() : '';
+        if (
+          !displayName ||
+          displayName.length > 80 ||
+          /[\p{Cc}\p{Cf}]/u.test(displayName)
+        )
+          throw new HttpError(400, 'invalid_display_name');
+        const current = await getDevice(adminDeviceId);
+        if (!current) return response(404, { error: 'device_not_found' });
+        if (current.displayName !== displayName) {
+          await renameDevice({
+            deviceId: current.deviceId,
+            changedAt: `${now()}#${randomUUID()}`,
+            action: 'rename_display',
+            actorEmail: actor.email,
+            actorSubject: actor.sub,
+            previousName: current.displayName ?? null,
+            displayName,
+          });
+        }
+        return response(200, {
+          device: adminDevice({ ...current, displayName }),
         });
       }
 
@@ -1400,6 +1431,37 @@ export const handler = createHandler({
       }),
     );
   },
+  async renameDevice(audit) {
+    const { deviceId, previousName, displayName } = audit;
+    await documentClient.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Update: {
+              TableName: process.env.DEVICE_CONFIG_TABLE,
+              Key: { deviceId },
+              UpdateExpression: 'SET displayName = :name',
+              ConditionExpression:
+                previousName === null
+                  ? 'attribute_exists(deviceId) AND attribute_not_exists(displayName)'
+                  : 'displayName = :previous',
+              ExpressionAttributeValues:
+                previousName === null
+                  ? { ':name': displayName }
+                  : { ':name': displayName, ':previous': previousName },
+            },
+          },
+          {
+            Put: {
+              TableName: process.env.AUDIT_TABLE,
+              Item: audit,
+              ConditionExpression: 'attribute_not_exists(changedAt)',
+            },
+          },
+        ],
+      }),
+    );
+  },
   async updateDevice({ previousRevision, item, audit }) {
     await documentClient.send(
       new TransactWriteCommand({
@@ -1408,9 +1470,12 @@ export const handler = createHandler({
             Put: {
               TableName: process.env.DEVICE_CONFIG_TABLE,
               Item: item,
-              ConditionExpression: 'revision = :previousRevision',
+              ConditionExpression: item.displayName
+                ? 'revision = :previousRevision AND displayName = :name'
+                : 'revision = :previousRevision AND attribute_not_exists(displayName)',
               ExpressionAttributeValues: {
                 ':previousRevision': previousRevision,
+                ...(item.displayName ? { ':name': item.displayName } : {}),
               },
             },
           },

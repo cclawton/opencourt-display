@@ -11,6 +11,7 @@ export type RemoteProgramme = {
 };
 
 export type RemoteDevice = {
+  displayName?: string | null;
   schemaVersion: number;
   deviceId: string;
   revision: number;
@@ -236,6 +237,20 @@ export async function deleteConvenor(
     token,
     `/admin/convenors/${encodeURIComponent(username)}`,
     { method: 'DELETE' },
+  );
+}
+
+export async function renameDevice(
+  config: RuntimeConfig,
+  token: string,
+  deviceId: string,
+  displayName: string,
+) {
+  await request<{ device: RemoteDevice }>(
+    config,
+    token,
+    `/admin/devices/${encodeURIComponent(deviceId)}`,
+    { method: 'PUT', body: JSON.stringify({ displayName }) },
   );
 }
 

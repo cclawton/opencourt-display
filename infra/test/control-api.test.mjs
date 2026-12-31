@@ -896,3 +896,39 @@ test('seed validation accepts safe providers and rejects unsafe input', () => {
     /Google Slides URL/,
   );
 });
+
+test('only admins can rename a display without changing its playback revision', async () => {
+  const changes = [];
+  const request = (displayName) =>
+    event(
+      '/admin/devices/honours-board-tv',
+      { authorization: 'Bearer valid-token' },
+      'PUT',
+      { displayName },
+    );
+  const handler = createHandler(
+    dependencies({
+      verifyToken: async () => ({
+        role: 'admin',
+        email: 'admin@example.test',
+        sub: 'admin',
+      }),
+      renameDevice: async (change) => changes.push(change),
+    }),
+  );
+  for (const invalid of [' ', 'a'.repeat(81), 'a\nb', null])
+    assert.equal((await handler(request(invalid))).statusCode, 400);
+  const denied = createHandler(
+    dependencies({ verifyToken: async () => ({ role: 'convenor' }) }),
+  );
+  assert.equal((await denied(request('New name'))).statusCode, 403);
+  const result = await handler(request('  Club TV  '));
+  assert.equal(result.statusCode, 200);
+  const { device } = JSON.parse(result.body);
+  assert.equal(device.displayName, 'Club TV');
+  assert.equal(device.revision, item.revision);
+  assert.deepEqual(device.source, item.source);
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].action, 'rename_display');
+  assert.equal(changes[0].actorSubject, 'admin');
+});

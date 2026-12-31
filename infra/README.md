@@ -135,3 +135,7 @@ npm run seed-legacy-schedule -- \
 ```
 
 The seed writes a strictly newer device revision and is intentionally not idempotent. Run it once, then use the Schedule page for future edits.
+
+### Display names
+
+Administrators can rename a display from Displays. The control room uses the saved name, then the configured name, then the stable device ID. Duplicate names are allowed and distinguished by device ID. Names are trimmed and must contain 1–80 UTF-16 code units without control or formatting characters. The rename and audit record are saved together without changing playback or the polling ETag.
