@@ -97,11 +97,15 @@ The extension model being tested keeps authoring and publishing explicit:
 
 Saving a club editor does not change a TV. The generic player receives display images, not private editor records. For example, one club can privately maintain honours-board and food/drink prices editors while contributing player and slideshow improvements to OpenCourt for everyone.
 
-**Development status:** Google Slides and single images are in the published core. Local image slideshows and the optional extension hooks have been implemented and tested in the development checkout and an isolated club test deployment; their core implementation has not yet been committed or published here. Existing players need the supporting software before receiving an image slideshow. The documentation describes that developing model, not a released plugin SDK.
+**Development status:** Google Slides and single images are in the published core. Local image slideshows and the optional extension hooks have been implemented and tested in the development checkout and an isolated club test deployment; their core implementation is checkpointed on the `codex/local-slideshow-club-extensions` development branch and has not been merged into `main` or released. Existing players need the supporting software before receiving an image slideshow. The documentation describes that developing model, not a released plugin SDK.
 
 See [Club extension model](docs/CLUB_EXTENSIONS.md) for repository ownership, frontend/backend composition, privacy boundaries and release compatibility.
 
-See also [Architecture](docs/ARCHITECTURE.md), [MVP scope](docs/MVP.md) and [Backlog](BACKLOG.md). Older planning documents describe the original court-allocation scope and should be read alongside the broader use cases above.
+See also [Architecture](docs/ARCHITECTURE.md), [MVP scope](docs/MVP.md) and [Backlog (GitHub Issues)](https://github.com/cclawton/opencourt-display/issues). Older planning documents describe the original court-allocation scope and should be read alongside the broader use cases above.
+
+The [committee MCP proposal](docs/MCP_COMMITTEE_PROPOSAL.md) investigates optional
+natural-language assistants, scoped access, previews and human-approved publishing.
+It is a proposal, not an available connector or deployed feature.
 
 ## Security and clean-room development
 

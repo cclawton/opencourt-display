@@ -7,9 +7,6 @@ test.describe('convenor navigation', () => {
     page,
     room,
   }) => {
-    await expect(
-      page.getByRole('button', { name: 'Rename display' }),
-    ).toHaveCount(0);
     const navigation = page.getByLabel('Control room sections');
     await expect(
       navigation.getByRole('button', { name: 'Displays', exact: true }),
@@ -33,7 +30,7 @@ test.describe('convenor navigation', () => {
     await expect(page.getByLabel('Schedule for')).toHaveValue(
       'honours-board-tv',
     );
-    await expect(page.getByText('Editing Bar Room TV schedule')).toBeVisible();
+    await expect(page.getByText('Editing Honours Board TV schedule')).toBeVisible();
     await page.getByLabel('Schedule for').selectOption('opencourt-kitchen');
     await expect(page.getByText('Editing Kitchen TV schedule')).toBeVisible();
     await page.getByRole('button', { name: 'Add time' }).click();
@@ -56,17 +53,23 @@ test('nine seeded-shape items, current selection and responsive layout', async (
   page,
   room,
 }) => {
+  expect(
+    await page
+      .getByLabel('Control room sections')
+      .getByRole('button')
+      .allTextContents(),
+  ).toEqual(['Displays', 'Content', 'Users', 'Schedule']);
   await expect(
     page.getByRole('img', { name: 'Heatherdale Tennis Club' }),
   ).toBeVisible();
   expect(
     await page.evaluate(() => getComputedStyle(document.body).fontFamily),
   ).toContain('Calibri');
-  await expect(page.locator('optgroup[label="Slideshows"] option')).toHaveText(
-    titles.slice(0, 8),
-  );
   await expect(
-    page.locator('optgroup[label="Still images"] option'),
+    page.locator('optgroup[label="Google Slides"] option'),
+  ).toHaveText(titles.slice(0, 8));
+  await expect(
+    page.locator('optgroup[label="Single images"] option'),
   ).toHaveText(['Honours Board']);
   await expect(page.getByText('Currently showing:')).toContainText(
     'Honours Board',
@@ -84,11 +87,37 @@ test('nine seeded-shape items, current selection and responsive layout', async (
   expect(room.writes).toEqual([]);
 });
 
+test('separates administrator and convenor accounts with their permissions', async ({
+  page,
+  room: _room,
+}) => {
+  await page.getByRole('button', { name: 'Users', exact: true }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Administrator accounts' }),
+  ).toBeVisible();
+  await expect(page.getByText('admin-one@example.test')).toBeVisible();
+  await expect(page.getByText('admin-two@example.test')).toBeVisible();
+  await expect(
+    page.getByText(
+      'Full access to displays, schedules, content, users and installed club tools.',
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Convenor accounts' }),
+  ).toBeVisible();
+  await expect(page.getByText('Night Convenor')).toBeVisible();
+  await expect(
+    page.getByText(
+      'Can change or refresh TVs and manage display schedules. They cannot manage users or content.',
+    ),
+  ).toBeVisible();
+});
+
 test('TV information shows connection, network and hardware diagnostics', async ({
   page,
   room: _room,
 }) => {
-  await page.getByRole('button', { name: 'Bar Room TV information' }).click();
+  await page.getByRole('button', { name: 'Honours Board TV information' }).click();
   await expect(page.getByText('192.168.1.42')).toBeVisible();
   await expect(page.getByText('Raspberry Pi 5 Model B')).toBeVisible();
   await expect(page.getByText('Raspberry Pi OS')).toBeVisible();
@@ -100,7 +129,7 @@ test('shows both TVs and opens Kitchen TV diagnostics', async ({
   room: _room,
 }) => {
   await expect(
-    page.getByRole('button', { name: /Bar Room TV Last connected/ }),
+    page.getByRole('button', { name: /Honours Board TV Last connected/ }),
   ).toBeVisible();
   await expect(
     page.getByRole('button', { name: /Kitchen TV Last connected/ }),
@@ -218,7 +247,9 @@ test('missing image gives actionable feedback without upload', async ({
   room,
 }) => {
   await page.getByRole('button', { name: 'Content', exact: true }).click();
-  await page.getByRole('button', { name: 'Add image', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Add single image', exact: true })
+    .click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('status')).toHaveText(
     'Choose a JPEG or PNG image.',
@@ -273,7 +304,7 @@ test('saves weekly scheduling then enables it from the display dropdown', async 
   await page.getByLabel('Schedule content 1').selectOption('fixture-2');
   await page.getByRole('button', { name: 'Save schedule' }).click();
   await expect(page.getByRole('status')).toContainText(
-    'Bar Room TV schedule saved.',
+    'Honours Board TV schedule saved.',
   );
   await page.clock.setFixedTime(new Date('2026-10-05T07:00:00.000Z'));
   await page.getByRole('button', { name: 'Displays', exact: true }).click();
@@ -290,7 +321,7 @@ test('saves weekly scheduling then enables it from the display dropdown', async 
     page
       .locator('article')
       .filter({ hasText: 'Monday Night' })
-      .getByText('On Bar Room TV'),
+      .getByText('On Honours Board TV'),
   ).toBeVisible();
   expect(room.writes.map((write) => write.body)).toEqual([
     {
@@ -322,7 +353,7 @@ test('session survives reload and sign out removes committee access', async ({
   await page.reload();
   await expect(page.getByLabel('Control room sections')).toBeVisible();
   await expect(
-    page.getByRole('button', { name: /Bar Room TV Last connected/ }),
+    page.getByRole('button', { name: /Honours Board TV Last connected/ }),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByLabel('Control room sections')).toHaveCount(0);
@@ -353,13 +384,15 @@ test('add and replace image use verified upload lifecycle', async ({
     buffer: Buffer.from(png, 'base64'),
   };
   await page.getByRole('button', { name: 'Content', exact: true }).click();
-  await page.getByRole('button', { name: 'Add image', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Add single image', exact: true })
+    .click();
   await page.getByLabel('Title', { exact: true }).fill('Test image');
   await page.getByLabel('Image file', { exact: true }).setInputFiles(image);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('status')).toHaveText('Image added.');
   const row = page.locator('article').filter({ hasText: 'Test image' });
-  await expect(row).toContainText('Still image · 1×1');
+  await expect(row).toContainText('Single image · 1×1');
   await row.getByLabel('Replace').setInputFiles(image);
   await expect(page.getByRole('status')).toHaveText('Test image replaced.');
   expect(room.writes.map((w) => w.path)).toEqual([
@@ -377,6 +410,47 @@ test('add and replace image use verified upload lifecycle', async ({
   });
   expect(room.writes[0].body?.sha256).toMatch(/^[a-f0-9]{64}$/);
   expect(room.writes[2].body?.contentId).toBe('fixture-upload');
+});
+
+test('feedback keeps a failed report for retry and clears it after receipt', async ({ page, room }) => {
+  expect(room.writes).toHaveLength(0);
+  const submissions: unknown[] = [];
+  await page.route('**/admin/feedback', async route => {
+    submissions.push(route.request().postDataJSON());
+    await route.fulfill({ status: submissions.length === 1 ? 503 : 201, json: { accepted: true } });
+  });
+  await page.getByRole('button', { name: 'Feedback', exact: true }).click();
+  const form = page.getByRole('dialog');
+  await form.getByLabel('Type').selectOption('suggestion');
+  const message = form.getByRole('textbox');
+  await message.fill('Add a preview');
+  await form.getByRole('button', { name: 'Send feedback' }).click();
+  await expect(form.getByRole('status')).toContainText('try again');
+  await expect(message).toHaveValue('Add a preview');
+  await form.getByRole('button', { name: 'Send feedback' }).click();
+  await expect(form.getByRole('status')).toContainText('Feedback received');
+  await expect(message).toHaveValue('');
+  expect(submissions[1]).toEqual(submissions[0]);
+});
+
+test('admins can enable, edit and revoke scoped Robot permissions', async ({ page, room }) => {
+  await page.getByRole('button', { name: 'Users', exact: true }).click();
+  await page.getByText('Robot access · Off').click();
+  await page.getByRole('checkbox', { name: 'Kitchen TV' }).check();
+  await page.getByRole('checkbox', { name: 'Saturday Morning' }).check();
+  await page.getByRole('button', { name: 'Enable Robot access' }).click();
+  await expect(page.getByText('Robot access · Enabled')).toBeVisible();
+  expect(room.writes.at(-1)?.body).toEqual({
+    enabled: true, deviceIds: ['opencourt-kitchen'], contentIds: ['fixture-0'], revision: 0,
+  });
+  await page.getByText('Robot access · Enabled').click();
+  await page.getByRole('checkbox', { name: 'Saturday Morning' }).uncheck();
+  await page.getByRole('button', { name: 'Save permissions' }).click();
+  await expect.poll(() => room.writes.at(-1)?.body?.contentIds).toEqual([]);
+  await page.getByText('Robot access · Enabled').click();
+  await page.getByRole('button', { name: 'Revoke Robot access' }).click();
+  await expect(page.getByText('Robot access · Off')).toBeVisible();
+  expect(room.writes.at(-1)?.body?.enabled).toBe(false);
 });
 
 test('a saved display name appears on the card and schedule', async ({

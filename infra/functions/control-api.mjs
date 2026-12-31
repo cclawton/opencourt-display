@@ -1,3 +1,7 @@
+import { createRobotAccess } from './robot-access.mjs';
+import { googleAdminEmail } from './club-identity.mjs';
+import { playerReleases } from './player-releases.mjs';
+import { SoftwareError, authenticatePlayer, createSoftwareRequest, publicSoftwareReport, softwareCommand } from './player-updates.mjs';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import {
   DeleteCommand,
@@ -192,6 +196,15 @@ function publicConvenor(item, includeContacts = false) {
   return result;
 }
 
+function configuredAdministrators() {
+  return (process.env.COMMITTEE_ADMIN_EMAILS ?? '')
+    .split(',')
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean)
+    .sort()
+    .map((email) => ({ email }));
+}
+
 function validateConvenor(body) {
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
   const phoneNumber =
@@ -312,6 +325,9 @@ function adminDevice(item) {
     updatedBy: item.updatedBy ?? null,
     lastConnectedAt: item.lastConnectedAt ?? null,
     diagnostics: item.diagnostics ?? null,
+    softwareUpdate: item.softwareUpdate ? { request: item.softwareUpdate.request, release: item.softwareUpdate.release, requestedAt: item.softwareUpdate.requestedAt, expiresAt: item.softwareUpdate.expiresAt, action: item.softwareUpdate.action ?? 'update' } : null,
+    softwareReport: item.softwareReport ?? null,
+    capabilities: item.diagnostics?.capabilities ?? item.capabilities ?? {},
   };
 }
 
@@ -344,6 +360,15 @@ function validateDiagnostics(body) {
       uptimeSeconds: number(body?.system?.uptimeSeconds, 315360000),
       playerVersion: shortText(body?.system?.playerVersion, 40),
     },
+    ...(body?.capabilities
+      ? {
+          capabilities: {
+            remote_player_updates: body.capabilities.remote_player_updates === 1 ? 1 : 0,
+            local_image_slideshow:
+              body.capabilities.local_image_slideshow === 1 ? 1 : 0,
+          },
+        }
+      : {}),
     network: { primaryIp: isIP(primaryIp) ? primaryIp : '' },
     revision:
       Number.isSafeInteger(body?.revision) && body.revision > 0
@@ -419,6 +444,20 @@ function bearerToken(headers = {}) {
 }
 
 function validateSource(source) {
+  if (source?.type === 'image_slideshow') {
+    if (
+      !Array.isArray(source.slides) ||
+      source.slides.length < 1 ||
+      source.slides.length > 50 ||
+      !Number.isInteger(source.durationSeconds) ||
+      source.durationSeconds < 3 ||
+      source.durationSeconds > 300 ||
+      source.slides.some((slide) => slide?.type !== 'image')
+    )
+      throw new HttpError(500, 'invalid_stored_source');
+    source.slides.forEach(validateSource);
+    return source;
+  }
   if (source?.type === 'image') {
     if (
       /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(source.url ?? '') &&
@@ -533,7 +572,7 @@ function validateContent(item) {
   if (
     !item ||
     item.status !== 'ready' ||
-    !['slideshow', 'image'].includes(item.type)
+    !['slideshow', 'image', 'image_slideshow'].includes(item.type)
   )
     throw new HttpError(404, 'content_not_found');
   return validateSource(item.source);
@@ -547,10 +586,143 @@ function imageSource(asset) {
     url: asset.publicUrl,
     mimeType: asset.mimeType,
     expectedWidth: asset.width,
+    byteSize: asset.byteSize,
     expectedHeight: asset.height,
     assetId: asset.assetId,
     sha256: asset.sha256,
   });
+}
+
+function requireSourceCapability(device, source) {
+  if (
+    source?.type === 'image_slideshow' &&
+    !(
+      (device.diagnostics?.capabilities ?? device.capabilities)
+        ?.local_image_slideshow >= 1
+    )
+  ) {
+    // Deployment names let older device records retain their configuration unchanged.
+    let configuredNames = {};
+    try {
+      configuredNames = JSON.parse(process.env.DEVICE_DISPLAY_NAMES ?? '{}');
+    } catch {
+      // A malformed optional setting must not bypass capability enforcement.
+    }
+    const configuredName = configuredNames?.[device.deviceId];
+    const name =
+      device.displayName ||
+      device.name ||
+      (typeof configuredName === 'string' ? configuredName : device.deviceId);
+    throw new HttpError(
+      409,
+      `${name} cannot show image slideshows yet. Its display software needs updating. Choose a single image or Google Slides instead.`,
+    );
+  }
+}
+
+function requireScheduleCapabilities(device, schedule) {
+  if (!schedule) return;
+  requireSourceCapability(device, schedule.fallback?.source);
+  for (const entry of schedule.entries ?? [])
+    requireSourceCapability(device, entry.source);
+}
+
+function requireConfigImageBudget(config) {
+  const sources = [
+    config.source,
+    config.schedule?.fallback?.source,
+    ...(config.schedule?.entries ?? []).map((entry) => entry.source),
+  ];
+  const unique = new Map();
+  for (const source of sources) {
+    const images =
+      source?.type === 'image_slideshow'
+        ? source.slides
+        : source?.type === 'image'
+          ? [source]
+          : [];
+    for (const image of images) {
+      const key = `${image.url}|${image.sha256 ?? ''}`;
+      const previous = unique.get(key) ?? { pixels: 0, bytes: 0 };
+      const width = Number(image.expectedWidth);
+      const height = Number(image.expectedHeight);
+      const pixels =
+        Number.isSafeInteger(width) &&
+        width > 0 &&
+        Number.isSafeInteger(height) &&
+        height > 0
+          ? width * height
+          : 0;
+      const bytes =
+        Number.isSafeInteger(image.byteSize) && image.byteSize > 0
+          ? image.byteSize
+          : 0;
+      unique.set(key, {
+        pixels: Math.max(previous.pixels, pixels),
+        bytes: Math.max(previous.bytes, bytes),
+      });
+    }
+  }
+  const images = [...unique.values()];
+  if (
+    images.some((image) => image.pixels > 16777216) ||
+    images.reduce((total, image) => total + image.pixels, 0) > 64000000 ||
+    images.reduce((total, image) => total + image.bytes, 0) > 100 * 1024 * 1024
+  )
+    throw new HttpError(
+      400,
+      'The combined images for this TV are too large for reliable playback. Use smaller images or reduce the images in its slideshows and schedule.',
+    );
+}
+
+async function imageSlideshowSource(body, getContent) {
+  if (
+    !Array.isArray(body.imageContentIds) ||
+    body.imageContentIds.length < 1 ||
+    body.imageContentIds.length > 50 ||
+    body.imageContentIds.some(
+      (id) => typeof id !== 'string' || !CONTENT_ID_PATTERN.test(id),
+    )
+  )
+    throw new HttpError(
+      400,
+      'Choose between 1 and 50 images for the slideshow.',
+    );
+  if (
+    !Number.isInteger(body.durationSeconds) ||
+    body.durationSeconds < 3 ||
+    body.durationSeconds > 300
+  )
+    throw new HttpError(
+      400,
+      'Show each image for a whole number of seconds between 3 and 300.',
+    );
+  const images = await Promise.all(body.imageContentIds.map(getContent));
+  const slides = images.map((image) => {
+    if (
+      !image ||
+      image.type !== 'image' ||
+      image.status !== 'ready' ||
+      image.source?.type !== 'image'
+    )
+      throw new HttpError(
+        400,
+        'Choose uploaded images that are ready to display.',
+      );
+    return {
+      ...validateContent(image),
+      contentId: image.contentId,
+      expectedWidth: image.width ?? image.source.expectedWidth,
+      expectedHeight: image.height ?? image.source.expectedHeight,
+      byteSize: image.byteSize ?? image.source.byteSize,
+    };
+  });
+  requireConfigImageBudget({ source: { type: 'image_slideshow', slides } });
+  return {
+    type: 'image_slideshow',
+    slides,
+    durationSeconds: body.durationSeconds,
+  };
 }
 
 function eventName(value) {
@@ -598,7 +770,7 @@ function buildChange(current, action, programme, asset, content, actor, now) {
     activeSelection = { kind: 'schedule', name: 'Normal schedule' };
     mode = 'schedule';
   } else if (action.action === 'refresh') {
-    source = validateSource(current.source);
+    source = content ? validateContent(content) : validateSource(current.source);
   } else if (action.action === 'set_event_override') {
     source = selectProgramme(programme);
     const name = eventName(action.eventName);
@@ -628,6 +800,10 @@ function buildChange(current, action, programme, asset, content, actor, now) {
     throw new HttpError(400, 'unsupported_action');
   }
 
+  requireSourceCapability(current, source);
+  if (action.action === 'return_to_schedule')
+    requireScheduleCapabilities(current, current.schedule);
+
   const item = {
     ...current,
     revision,
@@ -638,6 +814,7 @@ function buildChange(current, action, programme, asset, content, actor, now) {
     updatedAt: now,
     updatedBy: actor.email,
   };
+  requireConfigImageBudget(item);
   if (action.action === 'set_honours_image') item.defaultSource = source;
   const audit = {
     deviceId: current.deviceId,
@@ -665,16 +842,24 @@ export function createHandler({
   listContent,
   putContent,
   deleteContent,
+  adminExtension,
+  saveFeedback,
   listDevices,
   updateDevice,
   renameDevice,
   verifyToken,
   exchangeSession,
   revokeSession,
+  robotAccess,
+  listAdministrators = configuredAdministrators,
   listConvenors = async () => [],
   createConvenor,
   deleteConvenor,
   reportDeviceStatus,
+  requestSoftwareUpdate,
+  reportSoftwareUpdate,
+  listPlayerReleases = async () => playerReleases,
+  assetPublicBaseUrl = process.env.ASSET_PUBLIC_BASE_URL,
   now = () => new Date().toISOString(),
   newAssetId = randomUUID,
   newContentId = randomUUID,
@@ -724,6 +909,19 @@ export function createHandler({
         }
       }
 
+      const softwareMatch = rawPath.match(/^\/devices\/([a-z0-9][a-z0-9-]{1,62})\/software$/);
+      if (softwareMatch && ['GET', 'POST'].includes(method)) {
+        const deviceId = softwareMatch[1];
+        const current = await getDevice(deviceId);
+        authenticatePlayer(current, bearerToken(event?.headers));
+        if (method === 'GET') return response(200, { request: softwareCommand(current, now()) });
+        if (!reportSoftwareUpdate) throw new HttpError(404, 'not_found');
+        const report = publicSoftwareReport(parseBody(event));
+        if (report.request !== current.softwareUpdate?.request) throw new HttpError(409, 'software_request_changed_retry');
+        await reportSoftwareUpdate(deviceId, current.statusTokenHash, { ...report, reportedAt: now() });
+        return response(200, { accepted: true });
+      }
+
       const statusDeviceId = deviceIdFromStatusPath(rawPath);
       if (method === 'POST' && statusDeviceId) {
         if (!reportDeviceStatus) throw new HttpError(404, 'not_found');
@@ -745,6 +943,20 @@ export function createHandler({
       if (!rawPath.startsWith('/admin/'))
         return response(404, { error: 'not_found' });
       const actor = await verifyToken(bearerToken(event?.headers));
+      if (method === 'POST' && rawPath === '/admin/feedback') {
+        if (!['admin', 'convenor'].includes(actor.role))
+          throw new HttpError(403, 'access_denied');
+        const { category, message, id } = parseBody(event);
+        if (!['problem', 'suggestion', 'other'].includes(category) ||
+            typeof message !== 'string' || !message.trim() || message.length > 2000 ||
+            typeof id !== 'string' || !/^[0-9a-f-]{36}$/.test(id))
+          throw new HttpError(400, 'invalid_feedback');
+        await saveFeedback({
+          id, category, message: message.trim(), createdAt: now(),
+          sender: actor.email || actor.name, role: actor.role,
+        });
+        return response(201, { accepted: true });
+      }
       if (actor.role === 'convenor') {
         const allowedRead =
           method === 'GET' &&
@@ -758,14 +970,37 @@ export function createHandler({
           throw new HttpError(403, 'admin_access_required');
       }
 
+      if (method === 'GET' && rawPath === '/admin/player-releases') {
+        return response(200, { releases: await listPlayerReleases() });
+      }
+      const softwareAdminMatch = rawPath.match(/^\/admin\/devices\/([a-z0-9][a-z0-9-]{1,62})\/software$/);
+      if (method === 'POST' && softwareAdminMatch) {
+        if (!requestSoftwareUpdate) throw new HttpError(404, 'not_found');
+        const body = parseBody(event);
+        const current = await getDevice(softwareAdminMatch[1]);
+        const command = createSoftwareRequest({ device: current, body,
+          releases: await listPlayerReleases(), baseUrl: assetPublicBaseUrl, actor, now: now() });
+        await requestSoftwareUpdate(current.deviceId, current.softwareUpdate?.request ?? null, command, actor);
+        return response(202, { request: command.request, release: command.release, action: command.action });
+      }
+
       if (method === 'GET' && rawPath === '/admin/convenors') {
         const users = await listConvenors();
         return response(200, {
-          convenors: users
-            .map((user) => publicConvenor(user, true))
+          administrators: await listAdministrators(),
+          convenors: (await Promise.all(users.map(async user => ({
+            ...publicConvenor(user, true),
+            ...(robotAccess && { robot: await robotAccess(user) }),
+          }))))
             .filter((user) => user.username && user.name && user.phoneNumber)
             .sort((a, b) => a.name.localeCompare(b.name)),
         });
+      }
+
+      // Only reached after authentication and role restrictions above.
+      if (adminExtension && actor.role !== 'convenor') {
+        const result = await adminExtension({ actor, method, rawPath, event });
+        if (result) return response(result.statusCode, result.body);
       }
 
       if (method === 'POST' && rawPath === '/admin/convenors') {
@@ -778,6 +1013,26 @@ export function createHandler({
         return response(201, { convenor: publicConvenor(user, true) });
       }
 
+      if (method === 'PUT' && rawPath.endsWith('/robot') && robotAccess) {
+        if (actor.role !== 'admin') throw new HttpError(403, 'admin_access_required');
+        const id = convenorIdFromPath(rawPath.slice(0, -6));
+        const users = await listConvenors();
+        const user = users.find(item => item.Username === id);
+        if (!user) throw new HttpError(404, 'not_found');
+        const change = parseBody(event);
+        if (typeof change?.enabled !== 'boolean' || !Number.isSafeInteger(change.revision) ||
+            change.revision < 0 || !Array.isArray(change.deviceIds) || !Array.isArray(change.contentIds))
+          throw new HttpError(400, 'Invalid Robot permissions.');
+        if (change.enabled) {
+          const [devices, content] = await Promise.all([listDevices(), listContent()]);
+          const permitted = (ids, available) => ids.length <= 100 && new Set(ids).size === ids.length &&
+            ids.every(id => typeof id === 'string' && available.includes(id));
+          if (!permitted(change.deviceIds, devices.map(item => item.deviceId)) ||
+              !permitted(change.contentIds, content.filter(item => item.status === 'ready').map(item => item.contentId)))
+            throw new HttpError(400, 'Choose available displays and ready content.');
+        }
+        return response(200, { robot: await robotAccess(user, change) });
+      }
       const convenorId = convenorIdFromPath(rawPath);
       if (method === 'DELETE' && convenorId) {
         if (!deleteConvenor) throw new HttpError(404, 'not_found');
@@ -818,16 +1073,22 @@ export function createHandler({
 
       if (method === 'POST' && rawPath === '/admin/content') {
         const body = parseBody(event);
-        if (body.type !== 'slideshow')
+        if (!['slideshow', 'image_slideshow'].includes(body.type))
           throw new HttpError(400, 'unsupported_content_type');
         const timestamp = now();
         const content = {
           contentId: newContentId(),
           title: validateTitle(body.title),
-          type: 'slideshow',
-          provider: 'google_slides',
+          type: body.type,
+          provider:
+            body.type === 'image_slideshow'
+              ? 'uploaded_images'
+              : 'google_slides',
           status: 'ready',
-          source: normaliseSlidesSource(body.url),
+          source:
+            body.type === 'image_slideshow'
+              ? await imageSlideshowSource(body, getContent)
+              : normaliseSlidesSource(body.url),
           createdAt: timestamp,
           createdBy: actor.email,
           updatedAt: timestamp,
@@ -906,6 +1167,7 @@ export function createHandler({
             url: upload.publicUrl,
             mimeType: upload.mimeType,
             expectedWidth: upload.width,
+            byteSize: upload.byteSize,
             expectedHeight: upload.height,
             sha256: upload.sha256,
           }),
@@ -935,6 +1197,20 @@ export function createHandler({
         };
         if (current.type === 'slideshow')
           updated.source = normaliseSlidesSource(body.url);
+        if (current.type === 'image_slideshow') {
+          updated.source = await imageSlideshowSource(body, getContent);
+          const devices = await listDevices();
+          for (const device of devices) {
+            if (
+              device.activeSelection?.contentId === adminContentId ||
+              device.schedule?.fallback?.contentId === adminContentId ||
+              device.schedule?.entries?.some(
+                (entry) => entry.contentId === adminContentId,
+              )
+            )
+              requireSourceCapability(device, updated.source);
+          }
+        }
         await putContent(updated, false);
         return response(200, { content: publicContent(updated) });
       }
@@ -948,7 +1224,8 @@ export function createHandler({
         const inUse = devices.some(
           (device) =>
             device.activeSelection?.contentId === adminContentId ||
-            device.source?.url === current.source?.url ||
+            (current.source?.url &&
+              device.source?.url === current.source.url) ||
             device.schedule?.fallback?.contentId === adminContentId ||
             device.schedule?.entries?.some(
               (entry) => entry.contentId === adminContentId,
@@ -956,6 +1233,20 @@ export function createHandler({
         );
         if (inUse)
           throw new HttpError(409, 'content_is_currently_on_a_display');
+        const savedContent = await listContent();
+        if (
+          savedContent.some(
+            (entry) =>
+              entry.source?.type === 'image_slideshow' &&
+              entry.source.slides.some(
+                (slide) => slide.contentId === adminContentId,
+              ),
+          )
+        )
+          throw new HttpError(
+            409,
+            'This image is used in an image slideshow. Remove it from the slideshow before deleting it.',
+          );
         await deleteContent(adminContentId);
         return response(200, { deleted: true });
       }
@@ -1054,6 +1345,7 @@ export function createHandler({
           validateSchedule(parseBody(event), getContent),
         ]);
         if (!current) throw new HttpError(404, 'device_not_found');
+        requireScheduleCapabilities(current, schedule);
         const timestamp = now();
         const item = {
           ...current,
@@ -1066,6 +1358,7 @@ export function createHandler({
           updatedAt: timestamp,
           updatedBy: actor.email,
         };
+        requireConfigImageBudget(item);
         const audit = {
           deviceId: current.deviceId,
           changedAt: `${timestamp}#${String(item.revision).padStart(12, '0')}`,
@@ -1116,12 +1409,19 @@ export function createHandler({
             ? getContent(action.contentId)
             : Promise.resolve(undefined),
         ]);
+        const refreshedContent =
+          action.action === 'refresh' && current?.mode === 'manual' &&
+          current.activeSelection?.kind === 'content' &&
+          current.activeSelection.contentType === 'image' &&
+          CONTENT_ID_PATTERN.test(current.activeSelection.contentId ?? '')
+            ? await getContent(current.activeSelection.contentId)
+            : undefined;
         const change = buildChange(
           current,
           action,
           programme,
           asset,
-          content,
+          refreshedContent ?? content,
           actor,
           now(),
         );
@@ -1137,8 +1437,10 @@ export function createHandler({
         );
       return response(404, { error: 'not_found' });
     } catch (error) {
-      if (error instanceof HttpError)
+      if (error instanceof HttpError || error instanceof SoftwareError || error.name === 'RobotAccessError')
         return response(error.statusCode, { error: error.message });
+      if (error?.name === 'ConditionalCheckFailedException')
+        return response(409, { error: 'software_request_changed_retry' });
       if (error?.name === 'TransactionCanceledException')
         return response(409, { error: 'display_changed_retry' });
       console.error('control_api_error', error);
@@ -1154,22 +1456,8 @@ async function verifyGoogleToken(idToken) {
       audience: process.env.GOOGLE_OAUTH_CLIENT_ID,
     });
     const payload = ticket.getPayload();
-    const email = payload?.email?.toLowerCase();
-    const allowedEmails = new Set(
-      (process.env.COMMITTEE_ADMIN_EMAILS ?? '')
-        .split(',')
-        .map((value) => value.trim().toLowerCase())
-        .filter(Boolean),
-    );
-    const requiredDomain = (process.env.GOOGLE_HOSTED_DOMAIN ?? '')
-      .trim()
-      .toLowerCase();
-    if (!payload?.sub || !email || payload.email_verified !== true)
-      throw new HttpError(403, 'account_not_authorised');
-    if (requiredDomain && payload.hd?.toLowerCase() !== requiredDomain)
-      throw new HttpError(403, 'account_not_authorised');
-    if (!allowedEmails.has(email))
-      throw new HttpError(403, 'account_not_authorised');
+    const email = googleAdminEmail(payload, process.env);
+    if (!email) throw new HttpError(403, 'account_not_authorised');
     return {
       sub: payload.sub,
       email,
@@ -1264,16 +1552,55 @@ async function revokeControlSession(token) {
   );
 }
 
-export const handler = createHandler({
+export const defaultDependencies = {
+  robotAccess: createRobotAccess({ cognito: cognitoClient, db: documentClient,
+    pool: process.env.ROBOT_POOL, table: process.env.ROBOT_GRANTS,
+    clubPool: process.env.CONVENOR_USER_POOL_ID }),
+  async saveFeedback(item) {
+    try {
+      await documentClient.send(new PutCommand({
+        TableName: process.env.FEEDBACK_TABLE,
+        Item: item,
+        ConditionExpression: 'attribute_not_exists(id)',
+      }));
+    } catch (error) {
+      if (error.name !== 'ConditionalCheckFailedException') throw error;
+    }
+  },
   async getDevice(deviceId) {
     const result = await documentClient.send(
       new GetCommand({
         TableName: process.env.DEVICE_CONFIG_TABLE,
         Key: { deviceId },
-        ConsistentRead: false,
+        ConsistentRead: true,
       }),
     );
     return result.Item;
+  },
+  async requestSoftwareUpdate(deviceId, previousRequest, command, actor) {
+    await documentClient.send(new TransactWriteCommand({ TransactItems: [
+      { Update: { TableName: process.env.DEVICE_CONFIG_TABLE, Key: { deviceId },
+        UpdateExpression: 'SET softwareUpdate = :command',
+        ConditionExpression: previousRequest === null
+          ? 'attribute_exists(deviceId) AND attribute_not_exists(softwareUpdate)'
+          : 'softwareUpdate.#request = :previous',
+        ExpressionAttributeNames: previousRequest === null ? undefined : { '#request': 'request' },
+        ExpressionAttributeValues: { ':command': command, ...(previousRequest === null ? {} : { ':previous': previousRequest }) } } },
+      { Put: { TableName: process.env.AUDIT_TABLE, Item: {
+        deviceId, changedAt: `${command.requestedAt}#software-${command.request}`,
+        action: command.action === 'rollback' ? 'rollback_player_software' : 'update_player_software', release: command.release,
+        request: command.request, actorEmail: actor.email, actorSubject: actor.sub },
+        ConditionExpression: 'attribute_not_exists(changedAt)' } },
+    ] }));
+  },
+  async reportSoftwareUpdate(deviceId, tokenHash, report) {
+    await documentClient.send(new UpdateCommand({
+      TableName: process.env.DEVICE_CONFIG_TABLE, Key: { deviceId },
+      UpdateExpression: 'SET softwareReport = :report',
+      ConditionExpression: 'statusTokenHash = :token AND softwareUpdate.#request = :request',
+      ExpressionAttributeNames: { '#request': 'request' },
+      ExpressionAttributeValues: { ':report': report, ':token': tokenHash, ':request': report.request },
+    }));
   },
   async getProgramme(programmeId) {
     const result = await documentClient.send(
@@ -1463,20 +1790,23 @@ export const handler = createHandler({
     );
   },
   async updateDevice({ previousRevision, item, audit }) {
+    // Content changes must not overwrite concurrent device health/software reports.
+    const protectedFields = new Set(['deviceId', 'displayName', 'statusTokenHash', 'diagnostics',
+      'lastConnectedAt', 'softwareUpdate', 'softwareReport']);
+    const fields = Object.keys(item).filter(key => !protectedFields.has(key));
+    const names = Object.fromEntries(fields.map((key, i) => [`#field${i}`, key]));
+    const values = Object.fromEntries(fields.map((key, i) => [`:field${i}`, item[key]]));
     await documentClient.send(
       new TransactWriteCommand({
         TransactItems: [
           {
-            Put: {
+            Update: {
               TableName: process.env.DEVICE_CONFIG_TABLE,
-              Item: item,
-              ConditionExpression: item.displayName
-                ? 'revision = :previousRevision AND displayName = :name'
-                : 'revision = :previousRevision AND attribute_not_exists(displayName)',
-              ExpressionAttributeValues: {
-                ':previousRevision': previousRevision,
-                ...(item.displayName ? { ':name': item.displayName } : {}),
-              },
+              Key: { deviceId: item.deviceId },
+              UpdateExpression: `SET ${fields.map((_, i) => `#field${i} = :field${i}`).join(', ')}`,
+              ConditionExpression: 'revision = :previousRevision',
+              ExpressionAttributeNames: names,
+              ExpressionAttributeValues: { ...values, ':previousRevision': previousRevision },
             },
           },
           {
@@ -1549,4 +1879,6 @@ export const handler = createHandler({
   verifyToken: verifyControlCredential,
   exchangeSession: exchangeControlSession,
   revokeSession: revokeControlSession,
-});
+};
+
+export const handler = createHandler(defaultDependencies);
