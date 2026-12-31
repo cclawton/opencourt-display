@@ -44,6 +44,7 @@ export const test = base.extend<{
       contentId: content[8].contentId,
       kind: 'content',
     };
+    const names = new Map<string, string>();
     let device = {
       deviceId: 'honours-board-tv',
       revision: 1,
@@ -161,10 +162,12 @@ export const test = base.extend<{
         if (method === 'GET' && url.pathname === '/admin/convenors')
           return route.fulfill({ json: { convenors: [] } });
         if (
-          method === 'GET' &&
+          (method === 'GET' || method === 'PUT') &&
           /^\/admin\/devices\/[^/]+$/.test(url.pathname)
         ) {
           const deviceId = decodeURIComponent(url.pathname.split('/').at(-1)!);
+          if (method === 'PUT') names.set(deviceId, body.displayName);
+          const displayName = names.get(deviceId);
           return route.fulfill({
             json: {
               device:
@@ -172,6 +175,7 @@ export const test = base.extend<{
                   ? {
                       ...device,
                       deviceId,
+                      displayName,
                       lastConnectedAt: '2026-10-03T02:25:37.296Z',
                       diagnostics: {
                         ...device.diagnostics,
@@ -186,7 +190,7 @@ export const test = base.extend<{
                         network: { primaryIp: '192.168.4.87' },
                       },
                     }
-                  : device,
+                  : { ...device, displayName },
             },
           });
         }

@@ -7,6 +7,9 @@ test.describe('convenor navigation', () => {
     page,
     room,
   }) => {
+    await expect(
+      page.getByRole('button', { name: 'Rename display' }),
+    ).toHaveCount(0);
     const navigation = page.getByLabel('Control room sections');
     await expect(
       navigation.getByRole('button', { name: 'Displays', exact: true }),
@@ -374,4 +377,18 @@ test('add and replace image use verified upload lifecycle', async ({
   });
   expect(room.writes[0].body?.sha256).toMatch(/^[a-f0-9]{64}$/);
   expect(room.writes[2].body?.contentId).toBe('fixture-upload');
+});
+
+test('a saved display name appears on the card and schedule', async ({
+  page,
+  room,
+}) => {
+  page.once('dialog', (dialog) => dialog.accept('Club TV'));
+  await page.getByRole('button', { name: 'Rename display' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Club TV information' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await expect(page.getByLabel('Schedule for')).toHaveValue('honours-board-tv');
+  await expect(page.getByRole('option', { name: 'Club TV' })).toBeAttached();
 });
