@@ -2,11 +2,14 @@
 
 OpenCourt keeps operational monitoring deliberately small. The control room is the fleet view: each TV reports its last connection time, software and hardware details, network address and current content. CloudWatch is the service view: the deployment’s operations dashboard graphs API traffic, errors, throttles, p95 duration and maximum concurrency over 14 days.
 
+The display selector shows three cards per row from 1024 CSS pixels, two from
+640 pixels, and one on narrower screens. Display names can wrap. Administrators can rename a display in the control room. Its stable device ID keeps credentials, content and schedules attached.
+
 ## Club installation check
 
 After each Pi has been powered at the club:
 
-1. Open **Displays** in the control room and confirm both **Bar Room TV** and **Kitchen TV** have connected within the last few minutes.
+1. Open **Displays** in the control room and confirm both **Honours Board TV** and **Kitchen TV** have connected within the last few minutes.
 2. Open each TV's information panel and confirm its expected hostname, network address and software details.
 3. Confirm **Currently showing** matches the scheduled content and includes `(Schedule)`.
 4. Use **Refresh TV** once and confirm the displayed Google Slides reload.

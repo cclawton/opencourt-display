@@ -12,11 +12,33 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as lambdaNodejs from 'aws-cdk-lib/aws-lambda-nodejs';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import * as sources from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as ses from 'aws-cdk-lib/aws-ses';
 import type { Construct } from 'constructs';
 
+export type OpenCourtExtensionContext = {
+  stack: cdk.Stack;
+  controlApi: lambdaNodejs.NodejsFunction;
+  resourcePrefix: string;
+};
+
+export interface OpenCourtControlStackProps extends cdk.StackProps {
+  defaultDeploymentStage?: 'test' | 'pilot' | 'production';
+  /** Private deployments may substitute an entry that composes the public API. */
+  apiEntry?: string;
+  apiAliases?: Record<string, string>;
+  apiProjectRoot?: string;
+  apiLockFile?: string;
+  extend?: (context: OpenCourtExtensionContext) => void;
+}
+
 export class OpenCourtControlStack extends cdk.Stack {
-  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+  constructor(
+    scope: Construct,
+    id: string,
+    props?: OpenCourtControlStackProps,
+  ) {
     super(scope, id, props);
 
     const billingAlertEmail = new cdk.CfnParameter(this, 'BillingAlertEmail', {
@@ -38,9 +60,9 @@ export class OpenCourtControlStack extends cdk.Stack {
 
     const deploymentStage = new cdk.CfnParameter(this, 'DeploymentStage', {
       type: 'String',
-      default: 'pilot',
+      default: props?.defaultDeploymentStage ?? 'pilot',
       description: 'Lifecycle stage for this deployment.',
-      allowedValues: ['pilot', 'production'],
+      allowedValues: ['test', 'pilot', 'production'],
     });
 
     const deploymentOwner = new cdk.CfnParameter(this, 'DeploymentOwner', {
@@ -133,6 +155,18 @@ export class OpenCourtControlStack extends cdk.Stack {
       },
     );
 
+    // SES email identities are account/region scoped. Test stacks reuse the
+    // verified pilot identities rather than trying to own duplicate addresses.
+    const createEmailIdentities = new cdk.CfnCondition(
+      this,
+      'ManageEmailIdentities',
+      {
+        expression: cdk.Fn.conditionNot(
+          cdk.Fn.conditionEquals(deploymentStage.valueAsString, 'test'),
+        ),
+      },
+    );
+
     const resourcePrefix = cdk.Fn.join('-', [
       'opencourt',
       clubSlug.valueAsString,
@@ -173,6 +207,51 @@ export class OpenCourtControlStack extends cdk.Stack {
       encryption: dynamodb.TableEncryption.AWS_MANAGED,
     });
 
+    const feedback = new dynamodb.Table(this, 'Feedback', {
+      tableName: cdk.Fn.join('-', [resourcePrefix, 'feedback']),
+      partitionKey: { name: 'id', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      stream: dynamodb.StreamViewType.NEW_IMAGE,
+      deletionProtection: true,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    cdk.Tags.of(feedback).add('DataClassification', 'private-member-feedback', { priority: 200 });
+    const notifications = new sns.Topic(this, 'FeedbackNotifications');
+    new sns.CfnSubscription(this, 'FeedbackRecipient', {
+      topicArn: notifications.topicArn,
+      protocol: 'email',
+      endpoint: billingAlertEmail.valueAsString,
+    });
+    const notifier = new lambda.Function(this, 'FeedbackNotifier', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      architecture: lambda.Architecture.ARM_64,
+      handler: 'index.handler',
+      timeout: cdk.Duration.seconds(15),
+      logGroup: new logs.LogGroup(this, 'FeedbackLogs', { retention: logs.RetentionDays.TWO_WEEKS }),
+      environment: { TOPIC: notifications.topicArn },
+      code: lambda.Code.fromInline(`
+        const { SNSClient, PublishCommand } = require('@aws-sdk/client-sns');
+        const sns = new SNSClient({});
+        exports.handler = async ({ Records }) => {
+          for (const record of Records) {
+            if (record.eventName !== 'INSERT') continue;
+            const item = record.dynamodb.NewImage;
+            await sns.send(new PublishCommand({
+              TopicArn: process.env.TOPIC,
+              Subject: 'OpenCourt feedback - ' + item.category.S,
+              Message: [item.message.S, '', item.sender.S, item.createdAt.S, item.id.S].join('\\n'),
+            }));
+          }
+        };
+      `),
+    });
+    notifications.grantPublish(notifier);
+    notifier.addEventSource(new sources.DynamoEventSource(feedback, {
+      startingPosition: lambda.StartingPosition.TRIM_HORIZON,
+      batchSize: 1,
+      retryAttempts: 3,
+    }));
+
     const assetTable = new dynamodb.Table(this, 'DisplayAssets', {
       tableName: cdk.Fn.join('-', [resourcePrefix, 'display-assets']),
       partitionKey: { name: 'assetId', type: dynamodb.AttributeType.STRING },
@@ -212,12 +291,27 @@ export class OpenCourtControlStack extends cdk.Stack {
       'EmailOtpSenderIdentity',
       { emailIdentity: emailOtpSender.valueAsString },
     );
-    new ses.CfnEmailIdentity(this, 'EmailOtpSandboxRecipientOneIdentity', {
-      emailIdentity: emailOtpSandboxRecipientOne.valueAsString,
-    });
-    new ses.CfnEmailIdentity(this, 'EmailOtpSandboxRecipientTwoIdentity', {
-      emailIdentity: emailOtpSandboxRecipientTwo.valueAsString,
-    });
+    const recipientOneIdentity = new ses.CfnEmailIdentity(
+      this,
+      'EmailOtpSandboxRecipientOneIdentity',
+      {
+        emailIdentity: emailOtpSandboxRecipientOne.valueAsString,
+      },
+    );
+    const recipientTwoIdentity = new ses.CfnEmailIdentity(
+      this,
+      'EmailOtpSandboxRecipientTwoIdentity',
+      {
+        emailIdentity: emailOtpSandboxRecipientTwo.valueAsString,
+      },
+    );
+    for (const identity of [
+      emailOtpSenderIdentity,
+      recipientOneIdentity,
+      recipientTwoIdentity,
+    ]) {
+      identity.cfnOptions.condition = createEmailIdentities;
+    }
 
     const smsExternalId = cdk.Fn.join('-', [resourcePrefix, 'cognito-sms']);
     const cognitoSmsRole = new iam.Role(this, 'ConvenorSmsRole', {
@@ -267,7 +361,6 @@ export class OpenCourtControlStack extends cdk.Stack {
     convenorPool.addResourceDependency(
       cognitoSmsPolicy.node.defaultChild as iam.CfnPolicy,
     );
-    convenorPool.addResourceDependency(emailOtpSenderIdentity);
     convenorPool.addPropertyOverride(
       'Policies.SignInPolicy.AllowedFirstAuthFactors',
       cdk.Fn.conditionIf(
@@ -290,7 +383,11 @@ export class OpenCourtControlStack extends cdk.Stack {
           SourceArn: this.formatArn({
             service: 'ses',
             resource: 'identity',
-            resourceName: emailOtpSender.valueAsString,
+            resourceName: cdk.Fn.conditionIf(
+              createEmailIdentities.logicalId,
+              emailOtpSenderIdentity.ref,
+              emailOtpSender.valueAsString,
+            ).toString(),
           }),
         },
         { EmailSendingAccount: 'COGNITO_DEFAULT' },
@@ -342,7 +439,15 @@ export class OpenCourtControlStack extends cdk.Stack {
 
     const controlApi = new lambdaNodejs.NodejsFunction(this, 'ControlApi', {
       functionName,
-      entry: path.join(process.cwd(), 'functions/control-api.mjs'),
+      entry:
+        props?.apiEntry ??
+        path.join(process.cwd(), 'functions/control-api.mjs'),
+      ...(props?.apiProjectRoot
+        ? {
+            projectRoot: props.apiProjectRoot,
+            depsLockFilePath: props.apiLockFile,
+          }
+        : {}),
       handler: 'handler',
       runtime: lambda.Runtime.NODEJS_22_X,
       architecture: lambda.Architecture.ARM_64,
@@ -356,6 +461,7 @@ export class OpenCourtControlStack extends cdk.Stack {
         DEVICE_CONFIG_TABLE: table.tableName,
         PROGRAMME_TABLE: programmeTable.tableName,
         AUDIT_TABLE: auditTable.tableName,
+        FEEDBACK_TABLE: feedback.tableName,
         ASSET_TABLE: assetTable.tableName,
         CONTENT_TABLE: contentTable.tableName,
         SESSION_TABLE: sessionTable.tableName,
@@ -370,8 +476,46 @@ export class OpenCourtControlStack extends cdk.Stack {
       bundling: {
         minify: true,
         sourceMap: false,
+        esbuildArgs: Object.fromEntries(
+          Object.entries(props?.apiAliases ?? {}).map(([alias, target]) => [
+            `--alias:${alias}`,
+            target,
+          ]),
+        ),
       },
     });
+    const robotPool = new cdk.CfnParameter(this, 'RobotPool', {
+      default: '', allowedPattern: '([a-z0-9-]+_[a-zA-Z0-9]+)?',
+    });
+    const robotGrants = new cdk.CfnParameter(this, 'RobotGrants', {
+      default: '', allowedPattern: '[a-zA-Z0-9._-]*',
+    });
+    const robotEnabled = new cdk.CfnCondition(this, 'RobotEnabled', {
+      expression: cdk.Fn.conditionAnd(
+        cdk.Fn.conditionNot(cdk.Fn.conditionEquals(robotPool.valueAsString, '')),
+        cdk.Fn.conditionNot(cdk.Fn.conditionEquals(robotGrants.valueAsString, '')),
+      ),
+    });
+    for (const [name, parameter] of [['ROBOT_POOL', robotPool], ['ROBOT_GRANTS', robotGrants]] as const)
+      controlApi.addEnvironment(name, cdk.Fn.conditionIf(robotEnabled.logicalId, parameter.valueAsString, '').toString());
+    const robotPolicy = new iam.Policy(this, 'RobotAdministration', {
+      statements: [
+        new iam.PolicyStatement({
+          actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminCreateUser'],
+          resources: [this.formatArn({ service: 'cognito-idp', resource: 'userpool', resourceName: robotPool.valueAsString })],
+        }),
+        new iam.PolicyStatement({
+          actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminListGroupsForUser'],
+          resources: [convenorPool.attrArn],
+        }),
+        new iam.PolicyStatement({
+          actions: ['dynamodb:GetItem', 'dynamodb:PutItem'],
+          resources: [this.formatArn({ service: 'dynamodb', resource: 'table', resourceName: robotGrants.valueAsString })],
+        }),
+      ],
+    });
+    robotPolicy.attachToRole(controlApi.role!);
+    (robotPolicy.node.defaultChild as iam.CfnPolicy).cfnOptions.condition = robotEnabled;
     controlApi.node.addDependency(table);
     controlApi.addToRolePolicy(
       new iam.PolicyStatement({
@@ -403,6 +547,7 @@ export class OpenCourtControlStack extends cdk.Stack {
       'dynamodb:DeleteItem',
       'dynamodb:Scan',
     );
+    props?.extend?.({ stack: this, controlApi, resourcePrefix });
     sessionTable.grantReadWriteData(controlApi);
     controlApi.addToRolePolicy(
       new iam.PolicyStatement({
@@ -422,6 +567,7 @@ export class OpenCourtControlStack extends cdk.Stack {
       }),
     );
     auditTable.grant(controlApi, 'dynamodb:PutItem');
+    feedback.grant(controlApi, 'dynamodb:PutItem');
     controlApi.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ['dynamodb:TransactWriteItems'],
