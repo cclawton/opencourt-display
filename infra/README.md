@@ -140,3 +140,7 @@ npm run seed-legacy-schedule -- \
 The seed writes a strictly newer device revision and is intentionally not idempotent. Run it once, then use the Schedule page for future edits.
 
 Test deployments (`DeploymentStage=test`) reuse the supplied SES email identities already verified in the same account and region. They do not create, verify or own duplicate identities. Pilot/production retain their original SES resources. `EnableConvenorEmailOtp=true` remains a separate explicit choice after verification; it is not enabled automatically for test stacks.
+
+### Display names
+
+Administrators can rename a display from Displays. The control room uses the saved name, then the configured name, then the stable device ID. Duplicate names are allowed and distinguished by device ID. Names are trimmed and must contain 1–80 UTF-16 code units without control or formatting characters. The rename and audit record are saved together without changing playback or the polling ETag.

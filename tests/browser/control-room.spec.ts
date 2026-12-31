@@ -452,3 +452,24 @@ test('admins can enable, edit and revoke scoped Robot permissions', async ({ pag
   await expect(page.getByText('Robot access · Off')).toBeVisible();
   expect(room.writes.at(-1)?.body?.enabled).toBe(false);
 });
+
+test('a saved display name appears on the card and schedule', async ({
+  page,
+  room,
+}) => {
+  page.once('dialog', (dialog) => dialog.accept('Club TV'));
+  await page.getByRole('button', { name: 'Rename display' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Club TV information' }),
+  ).toBeVisible();
+  expect(room.writes).toEqual([
+    {
+      method: 'PUT',
+      path: '/admin/devices/honours-board-tv',
+      body: { displayName: 'Club TV' },
+    },
+  ]);
+  await page.getByRole('button', { name: 'Schedule', exact: true }).click();
+  await expect(page.getByLabel('Schedule for')).toHaveValue('honours-board-tv');
+  await expect(page.getByRole('option', { name: 'Club TV' })).toBeAttached();
+});
