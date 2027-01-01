@@ -18,6 +18,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: node --test test/release-trigger.test.mjs
       - run: npm run build
       - run: npm run lint
 

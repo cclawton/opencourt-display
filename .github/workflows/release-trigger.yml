@@ -1,0 +1,42 @@
+name: Verified release trigger
+
+on:
+  workflow_run:
+    workflows: [Checks]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  trigger:
+    if: >-
+      (vars.RELEASE_TRIGGER_MODE == 'dry-run' || vars.RELEASE_TRIGGER_MODE == 'dispatch') &&
+      github.event.workflow_run.name == 'Checks' &&
+      github.event.workflow_run.path == '.github/workflows/checks.yml' &&
+      github.event.workflow_run.status == 'completed' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      github.event.workflow_run.repository.id == github.event.repository.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: release-trigger
+    permissions:
+      contents: read
+    steps:
+      # This event runs the workflow from the default branch, not the triggering head.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Notify the configured release workflow
+        run: node .github/scripts/release-trigger.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_TRIGGER_MODE: ${{ vars.RELEASE_TRIGGER_MODE }}
+          RELEASE_APP_ID: ${{ secrets.RELEASE_APP_ID }}
+          RELEASE_APP_KEY: ${{ secrets.RELEASE_APP_KEY }}
+          RELEASE_TARGET: ${{ secrets.RELEASE_TARGET }}
+          RELEASE_WORKFLOW: ${{ secrets.RELEASE_WORKFLOW }}
