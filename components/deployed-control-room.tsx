@@ -132,6 +132,8 @@ function friendlyError(error: unknown) {
     invalid_email_address: 'Enter a valid email address.',
     uploaded_image_does_not_match:
       'The uploaded image could not be verified. Please choose it again.',
+    shared_image_requires_replacement:
+      'This content uses an unverified or device-local image. Ask an administrator to replace the image with a hosted upload before sharing it.',
     display_changed_retry:
       'Someone else changed the TV at the same time. Please try again.',
   };
@@ -357,7 +359,7 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
       : name;
   }
 
-  function contentShownBy(item: RemoteContent) {
+  function contentRequestedBy(item: RemoteContent) {
     return devices
       .filter((display) => {
         const selected =
@@ -908,13 +910,22 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
                   </Button>
                 </div>
                 <CardDescription>
-                  Currently showing:{' '}
+                  Requested content:{' '}
                   <strong className="text-court-ink">
                     {currentContent?.title ??
                       device?.activeSelection?.name ??
                       'Unknown'}
                     {device?.mode === 'schedule' && ' (Schedule)'}
                   </strong>
+                  {device && (
+                    <span className="mt-1 block">
+                      {device.diagnostics?.rejectedRevision === device.revision
+                        ? `Failed — the player could not prepare revision ${device.revision}.`
+                        : device.diagnostics?.revision === device.revision
+                          ? `Player reported revision ${device.revision} — screen not verified.`
+                          : `Pending — waiting for the player to report revision ${device.revision}.`}
+                    </span>
+                  )}
                 </CardDescription>
               </CardHeader>
               <CardContent className="max-w-xl space-y-4">
@@ -991,11 +1002,9 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
                           {device?.diagnostics?.system.playerVersion ||
                             'Unknown'}
                         </dd>
-                        <dt className="text-court-ink/55">Config revision</dt>
+                        <dt className="text-court-ink/55">Player reported revision</dt>
                         <dd>
-                          {device?.diagnostics?.revision ??
-                            device?.revision ??
-                            'Unknown'}
+                          {device?.diagnostics?.revision ?? 'Unknown'}
                         </dd>
                       </dl>
                       {actor?.role === 'admin' && token && device && (
@@ -1032,19 +1041,26 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
                         <option
                           key={item.contentId}
                           value={item.contentId}
-                          disabled={unsupported(item)}
+                          disabled={unsupported(item) || item.requiresImageReplacement}
                         >
                           {item.title}
-                          {unsupported(item)
-                            ? ' — TV software update needed'
-                            : ''}
+                          {item.requiresImageReplacement
+                            ? ' — hosted images needed'
+                            : unsupported(item)
+                              ? ' — TV software update needed'
+                              : ''}
                         </option>
                       ))}
                     </optgroup>
                     <optgroup label="Single images">
                       {images.map((item) => (
-                        <option key={item.contentId} value={item.contentId}>
+                        <option
+                          key={item.contentId}
+                          value={item.contentId}
+                          disabled={item.requiresImageReplacement}
+                        >
                           {item.title}
+                          {item.requiresImageReplacement && ' — hosted image needed'}
                         </option>
                       ))}
                     </optgroup>
@@ -1065,7 +1081,8 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
                       !selectedId ||
                       content.some(
                         (item) =>
-                          item.contentId === selectedId && unsupported(item),
+                          item.contentId === selectedId &&
+                          (unsupported(item) || item.requiresImageReplacement),
                       )
                     }
                     onClick={() =>
@@ -1085,8 +1102,8 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
                           setDevice(updated);
                         },
                         selectedId === '__schedule__'
-                          ? 'TV returned to its schedule.'
-                          : 'TV updated. The new content should appear within one minute.',
+                          ? 'Return to schedule requested.'
+                          : 'TV change requested.',
                       )
                     }
                   >
@@ -1103,7 +1120,7 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
                           { action: 'refresh' },
                         );
                         setDevice(updated);
-                      }, 'TV refresh requested. It should reload within one minute.')
+                      }, 'TV refresh requested.')
                     }
                     className="bg-club-green text-white hover:bg-club-green/90"
                   >
@@ -1628,7 +1645,7 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
             <Card className="border-0 bg-white ring-0">
               <CardContent className="divide-y divide-black/5 p-0">
                 {content.map((item) => {
-                  const displays = contentShownBy(item);
+                  const displays = contentRequestedBy(item);
                   return (
                     <article
                       className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between"
@@ -1650,7 +1667,7 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
                                 className="bg-club-green text-white"
                                 key={`${item.contentId}-${displayName}`}
                               >
-                                On {displayName}
+                                Requested on {displayName}
                               </Badge>
                             ))}
                           </div>
@@ -1663,6 +1680,13 @@ export function DeployedControlRoom({ config }: { config: RuntimeConfig }) {
                                   ? `Single image · ${item.width}×${item.height}`
                                   : 'Single image'}
                           </p>
+                          {item.requiresImageReplacement && (
+                            <p className="text-xs text-court-ink/65">
+                              {item.type === 'image'
+                                ? 'Not portable. Use Replace to upload a hosted image.'
+                                : 'Not portable. Replace device-local images and save this slideshow again.'}
+                            </p>
+                          )}
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-2">

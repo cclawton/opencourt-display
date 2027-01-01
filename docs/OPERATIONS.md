@@ -1,9 +1,52 @@
 # Pilot operations
 
-OpenCourt keeps operational monitoring deliberately small. The control room is the fleet view: each TV reports its last connection time, software and hardware details, network address and current content. CloudWatch is the service view: the deployment’s operations dashboard graphs API traffic, errors, throttles, p95 duration and maximum concurrency over 14 days.
+OpenCourt keeps operational monitoring deliberately small. The control room is the fleet view: it shows requested content separately from each TV's last reported revision, connection time, system details and network address. CloudWatch is the service view: the deployment’s operations dashboard graphs API traffic, errors, throttles, p95 duration and maximum concurrency over 14 days.
 
 The display selector shows three cards per row from 1024 CSS pixels, two from
 640 pixels, and one on narrower screens. Display names can wrap. Administrators can rename a display in the control room. Its stable device ID keeps credentials, content and schedules attached.
+
+## Make legacy artwork portable
+
+A filename such as `poster.png` is a file on a device, not a link to the
+website. New or replacement players won't have it unless it was provisioned
+there. Shared images must be hosted uploads with a checksum, size and dimensions.
+OpenCourt blocks new selections and schedule or slideshow saves that reference
+unverified images; it does not guess a URL from a filename.
+
+1. Obtain the original JPEG or PNG (or an approved replacement). If you can't
+   obtain it, choose different hosted content for the new display. Don't delete
+   a working display's files or clear its cache just to test this.
+2. Sign in as an administrator. Under **Content**, find the existing item marked
+   **Not portable** and use **Replace** to upload the file. Replace preserves the
+   item ID and doesn't swap the source until the upload passes verification.
+3. Under **Displays**, choose the migrated item and click **Show on TV**.
+   Alternatively, **Refresh TV** picks it up if that image is already the TV's
+   manual library selection. If the image was used in a slideshow, edit and save
+   that slideshow with the same ordered images first. Re-save affected schedules
+   with their existing fallback and time slots: schedules and slideshows store
+   source snapshots, so a library replacement alone doesn't update those copies.
+   If a TV is already set to a saved slideshow, select it again after saving.
+4. **Pending** means the player hasn't reported the requested revision. **Failed**
+   means the player reported that it couldn't prepare it and will retry; a
+   running player keeps its last known-good content. A matching report is not proof
+   of what the screen shows. Check the last connection time and confirm visually.
+   Older players can report a revision but can't report preparation failures.
+
+Existing device configurations, local fallback files and downloaded caches are
+not rewritten by this workflow. A named device-local fallback remains usable
+only on devices explicitly provisioned with that file under their player content
+directory. On a fresh appliance, supply any device-local defaults separately or
+use hosted content before assigning it a copied schedule. The first hosted load
+requires network access; after the player verifies and caches it, it can replay
+offline. Test a replacement with a known-good starting configuration, then check
+the migrated image on screen and again after an offline restart. Follow
+[display recovery](DISPLAY_RECOVERY.md) for physical and cursor acceptance.
+
+For local reproduction without a Pi, run `npm --prefix infra test` and
+`python3 -m unittest discover -s tests -p test_portable_artwork.py` from the project
+root. The Python test starts without an artwork cache and uses a fake HTTPS client
+and browser process; it verifies files, revision reports and the player URL, not
+physical rendering.
 
 ## Club installation check
 
@@ -11,7 +54,7 @@ After each Pi has been powered at the club:
 
 1. Open **Displays** in the control room and confirm both **Honours Board TV** and **Kitchen TV** have connected within the last few minutes.
 2. Open each TV's information panel and confirm its expected hostname, network address and software details.
-3. Confirm **Currently showing** matches the scheduled content and includes `(Schedule)`.
+3. Confirm **Requested content** matches the schedule, the player has reported the requested revision, and the content is visible on the physical TV.
 4. Use **Refresh TV** once and confirm the displayed Google Slides reload.
 5. Open the CloudWatch dashboard and confirm requests are arriving without new errors or throttles.
 

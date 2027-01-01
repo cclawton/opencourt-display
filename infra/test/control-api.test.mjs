@@ -49,6 +49,16 @@ const asset = {
   createdBy: 'admin@example.test',
 };
 
+const hostedImage = (name) => ({
+  type: 'image',
+  url: `https://display.example/display-assets/${name}.png`,
+  mimeType: asset.mimeType,
+  sha256: asset.sha256,
+  expectedWidth: asset.width,
+  expectedHeight: asset.height,
+  byteSize: asset.byteSize,
+});
+
 const content = {
   contentId: 'sat-am',
   title: 'Saturday Morning',
@@ -689,7 +699,8 @@ test('saves a non-overlapping weekly schedule and returns to it', async () => {
     ...content,
     contentId: 'honours-board',
     title: 'Honours Board',
-    source: item.source,
+    type: 'image',
+    source: hostedImage('honours-board'),
   };
   const handler = createHandler(
     dependencies({
@@ -733,7 +744,7 @@ test('saves a non-overlapping weekly schedule and returns to it', async () => {
   );
   assert.equal(result.statusCode, 200);
   assert.equal(update.item.mode, 'schedule');
-  assert.equal(update.item.source.url, 'honours-board.jpg');
+  assert.equal(update.item.source.url, scheduleContent.source.url);
 });
 
 test('show content selects any ready content item', async () => {
@@ -929,7 +940,7 @@ const imageContent = {
   ...content,
   contentId: 'menu-image',
   type: 'image',
-  source: { type: 'image', url: 'menu.png' },
+  source: hostedImage('menu'),
 };
 const imageSlideshow = {
   ...content,
@@ -951,7 +962,7 @@ test('creates an image slideshow from ready uploaded images, preserving order an
       getContent: async (id) => ({
         ...imageContent,
         contentId: id,
-        source: { type: 'image', url: `${id}.png` },
+        source: hostedImage(id),
       }),
       putContent: async (value) => {
         saved = value;
@@ -968,7 +979,7 @@ test('creates an image slideshow from ready uploaded images, preserving order an
   assert.equal(result.statusCode, 201);
   assert.deepEqual(
     saved.source.slides.map((slide) => slide.url),
-    ['wine.png', 'beer.png'],
+    ['wine', 'beer'].map((id) => hostedImage(id).url),
   );
   assert.deepEqual(
     saved.source.slides.map((slide) => slide.contentId),
@@ -1145,7 +1156,7 @@ test('rejects a slideshow exceeding the player image-memory safety budget', asyn
         contentId: id,
         width: 3840,
         height: 2160,
-        source: { type: 'image', url: `${id}.png` },
+        source: hostedImage(id),
       }),
     }),
   )(
@@ -1222,8 +1233,7 @@ test('rejects a schedule whose individually valid slideshows exceed the combined
       type: 'image_slideshow',
       durationSeconds: 15,
       slides: Array.from({ length: 4 }, (_, index) => ({
-        type: 'image',
-        url: `${name}-${index}.png`,
+        ...hostedImage(`${name}-${index}`),
         expectedWidth: 3840,
         expectedHeight: 2160,
         byteSize: 1000000,
@@ -1272,8 +1282,7 @@ test('counts repeated schedule images once and checks direct actions against sav
     type: 'image_slideshow',
     durationSeconds: 15,
     slides: Array.from({ length: 4 }, (_, index) => ({
-      type: 'image',
-      url: `shared-${index}.png`,
+      ...hostedImage(`shared-${index}`),
       sha256: 'a'.repeat(64),
       expectedWidth: 3840,
       expectedHeight: 2160,
@@ -1322,7 +1331,7 @@ test('counts repeated schedule images once and checks direct actions against sav
           ...source,
           slides: source.slides.map((slide) => ({
             ...slide,
-            url: `new-${slide.url}`,
+            url: slide.url.replace('/shared-', '/new-'),
           })),
         },
       }),
@@ -1353,8 +1362,7 @@ test('rejects combined encoded asset bytes even when decoded dimensions are smal
       type: 'image_slideshow',
       durationSeconds: 15,
       slides: Array.from({ length: 3 }, (_, index) => ({
-        type: 'image',
-        url: `${id}-${index}.png`,
+        ...hostedImage(`${id}-${index}`),
         expectedWidth: 1000,
         expectedHeight: 1000,
         byteSize: 20 * 1024 * 1024,
@@ -1399,14 +1407,14 @@ test('refresh resolves the latest image for the selected manual content', async 
       activeSelection: { kind: 'content', contentId: 'board', contentType: 'image' },
     }),
     getContent: async () => ({
-      type: 'image', status: 'ready', source: { type: 'image', url: 'replacement.jpg' },
+      type: 'image', status: 'ready', source: hostedImage('replacement'),
     }),
     updateDevice: async ({ item }) => { updated = item; },
   }));
   const result = await handler(event('/admin/devices/honours-board-tv/actions',
     { authorization: 'Bearer valid-token' }, 'POST', { action: 'refresh' }));
   assert.equal(result.statusCode, 200);
-  assert.equal(updated.source.url, 'replacement.jpg');
+  assert.equal(updated.source.url, hostedImage('replacement').url);
   assert.equal(updated.activeSelection.contentId, 'board');
 });
 

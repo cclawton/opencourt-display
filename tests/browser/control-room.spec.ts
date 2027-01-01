@@ -71,7 +71,7 @@ test('nine seeded-shape items, current selection and responsive layout', async (
   await expect(
     page.locator('optgroup[label="Single images"] option'),
   ).toHaveText(['Honours Board']);
-  await expect(page.getByText('Currently showing:')).toContainText(
+  await expect(page.getByText('Requested content:')).toContainText(
     'Honours Board',
   );
   await page.getByRole('button', { name: 'Content', exact: true }).click();
@@ -148,15 +148,15 @@ test('show every item and refresh without changing selection', async ({
   for (let i = 0; i < titles.length; i++) {
     await page.getByLabel('Choose what to show').selectOption(`fixture-${i}`);
     await page.getByRole('button', { name: 'Show on TV' }).click();
-    await expect(page.getByRole('status')).toContainText('TV updated.');
-    await expect(page.getByText('Currently showing:')).toContainText(titles[i]);
+    await expect(page.getByRole('status')).toContainText('TV change requested.');
+    await expect(page.getByText('Requested content:')).toContainText(titles[i]);
     await expect(
       page.getByRole('button', { name: 'Show on TV' }),
     ).toBeEnabled();
   }
   await page.getByRole('button', { name: 'Refresh TV' }).click();
   await expect(page.getByRole('status')).toContainText('TV refresh requested.');
-  await expect(page.getByText('Currently showing:')).toContainText(
+  await expect(page.getByText('Requested content:')).toContainText(
     'Honours Board',
   );
   expect(room.writes.map((w) => w.body)).toEqual([
@@ -273,15 +273,15 @@ test('a rejected display change keeps the current content and retries the select
   page,
   room,
 }) => {
-  const current = page.getByText('Currently showing:');
-  const initial = await current.innerText();
+  const current = page.getByText('Requested content:');
+  const initial = await current.textContent();
   const choice = page.getByLabel('Choose what to show');
   const show = page.getByRole('button', { name: 'Show on TV' });
   await choice.selectOption('fixture-2');
   room.fail('display_changed_retry');
   await show.click();
   await expect(page.getByRole('status')).toContainText('Please try again');
-  await expect(current).toHaveText(initial);
+  await expect(current).toHaveText(initial!);
   await expect(choice).toHaveValue('fixture-2');
   await show.click();
   await expect(current).toContainText(titles[2]);
@@ -311,9 +311,9 @@ test('saves weekly scheduling then enables it from the display dropdown', async 
   await page.getByLabel('Choose what to show').selectOption('__schedule__');
   await page.getByRole('button', { name: 'Show on TV' }).click();
   await expect(page.getByRole('status')).toContainText(
-    'returned to its schedule',
+    'Return to schedule requested.',
   );
-  await expect(page.getByText('Currently showing:')).toContainText(
+  await expect(page.getByText('Requested content:')).toContainText(
     'Monday Night (Schedule)',
   );
   await page.getByRole('button', { name: 'Content', exact: true }).click();
@@ -321,7 +321,7 @@ test('saves weekly scheduling then enables it from the display dropdown', async 
     page
       .locator('article')
       .filter({ hasText: 'Monday Night' })
-      .getByText('On Honours Board TV'),
+      .getByText('Requested on Honours Board TV'),
   ).toBeVisible();
   expect(room.writes.map((write) => write.body)).toEqual([
     {

@@ -20,6 +20,7 @@ export const test = base.extend<{
       body: Record<string, unknown> | null;
     }[];
     fail: (error: string) => void;
+    report: (revision: number, rejectedRevision?: number) => void;
   };
 }>({
   actorRole: ['admin', { option: true }],
@@ -71,6 +72,7 @@ export const test = base.extend<{
         },
         network: { primaryIp: '192.168.1.42' },
         revision: 1,
+        rejectedRevision: undefined as number | undefined,
       },
       mode: 'manual',
       schedule: undefined as
@@ -357,6 +359,9 @@ export const test = base.extend<{
     );
     await provide({
       writes,
+      report: (revision, rejectedRevision) => {
+        device.diagnostics = { ...device.diagnostics, revision, rejectedRevision };
+      },
       fail: (error) => {
         failure = error;
       },
