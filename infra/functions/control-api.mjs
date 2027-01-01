@@ -374,6 +374,9 @@ function validateDiagnostics(body) {
       Number.isSafeInteger(body?.revision) && body.revision > 0
         ? body.revision
         : null,
+    ...(Number.isSafeInteger(body?.rejectedRevision) && body.rejectedRevision > 0
+      ? { rejectedRevision: body.rejectedRevision }
+      : {}),
   };
 }
 
@@ -413,6 +416,7 @@ function publicContent(item) {
     provider: item.provider,
     status: item.status,
     source: item.source ?? null,
+    requiresImageReplacement: requiresImageReplacement(item),
     mimeType: item.mimeType ?? null,
     byteSize: item.byteSize ?? null,
     width: item.width ?? null,
@@ -568,6 +572,31 @@ function normaliseSlidesSource(value) {
   return validateSource({ type: 'google_slides', url: url.toString() });
 }
 
+function isHostedImage(source, byteSize = source?.byteSize) {
+  if (typeof source?.url !== 'string' || !source.url.startsWith('https://'))
+    return false;
+  try {
+    const url = new URL(source.url);
+    return !url.username && !url.password && /\.(?:jpe?g|png)$/i.test(url.pathname) &&
+      IMAGE_MIME_TYPES.has(source.mimeType) &&
+      typeof source.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(source.sha256) &&
+      [source.expectedWidth, source.expectedHeight, byteSize].every(
+        (value) => Number.isSafeInteger(value) && value > 0,
+      ) && byteSize <= MAX_IMAGE_BYTES;
+  } catch {
+    return false;
+  }
+}
+
+function requiresImageReplacement(item) {
+  const source = item.source;
+  // Older imports of verified uploads stored the byte size only on the item.
+  if (source?.type === 'image')
+    return !isHostedImage(source, source.byteSize ?? item.byteSize);
+  return source?.type === 'image_slideshow' &&
+    Array.isArray(source.slides) && source.slides.some((slide) => !isHostedImage(slide));
+}
+
 function validateContent(item) {
   if (
     !item ||
@@ -575,7 +604,12 @@ function validateContent(item) {
     !['slideshow', 'image', 'image_slideshow'].includes(item.type)
   )
     throw new HttpError(404, 'content_not_found');
-  return validateSource(item.source);
+  if (requiresImageReplacement(item))
+    throw new HttpError(409, 'shared_image_requires_replacement');
+  const source = validateSource(item.source);
+  return source.type === 'image'
+    ? { ...source, byteSize: source.byteSize ?? item.byteSize }
+    : source;
 }
 
 function imageSource(asset) {
@@ -712,9 +746,6 @@ async function imageSlideshowSource(body, getContent) {
     return {
       ...validateContent(image),
       contentId: image.contentId,
-      expectedWidth: image.width ?? image.source.expectedWidth,
-      expectedHeight: image.height ?? image.source.expectedHeight,
-      byteSize: image.byteSize ?? image.source.byteSize,
     };
   });
   requireConfigImageBudget({ source: { type: 'image_slideshow', slides } });
@@ -770,7 +801,11 @@ function buildChange(current, action, programme, asset, content, actor, now) {
     activeSelection = { kind: 'schedule', name: 'Normal schedule' };
     mode = 'schedule';
   } else if (action.action === 'refresh') {
-    source = content ? validateContent(content) : validateSource(current.source);
+    // Refresh can adopt newly hosted artwork, but must never introduce a new
+    // unprovisioned filename. Existing device-local snapshots still work offline.
+    source = content && !requiresImageReplacement(content)
+      ? validateContent(content)
+      : validateSource(current.source);
   } else if (action.action === 'set_event_override') {
     source = selectProgramme(programme);
     const name = eventName(action.eventName);
@@ -1122,9 +1157,9 @@ export function createHandler({
         const content = {
           ...current,
           contentId,
-          title: upload.name,
+          title: current?.title ?? upload.name,
           type: 'image',
-          provider: 'uploaded_image',
+          provider: current?.provider ?? 'uploaded_image',
           status: current?.source ? 'ready' : 'pending',
           pendingUpload,
           createdAt: current?.createdAt ?? timestamp,
@@ -1161,6 +1196,8 @@ export function createHandler({
         const upload = content.pendingUpload;
         const readyContent = {
           ...content,
+          title: upload.name,
+          provider: 'uploaded_image',
           status: 'ready',
           source: validateSource({
             type: 'image',

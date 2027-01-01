@@ -52,6 +52,12 @@ class ConfigError(ValueError):
     """The candidate configuration is unsafe or unsupported."""
 
 
+class ConfigPreparationError(ConfigError):
+    def __init__(self, revision: int, cause: Exception) -> None:
+        super().__init__(str(cause))
+        self.revision = revision
+
+
 def config_revision(config: dict[str, Any], label: str = "configuration") -> int:
     revision = config.get("revision")
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
@@ -212,12 +218,15 @@ def device_diagnostics() -> dict[str, Any]:
 
 
 def report_device_status(
-    settings: dict[str, str], revision: int | None, opener: Any = None
+    settings: dict[str, str], revision: int | None, opener: Any = None,
+    *, rejected_revision: int | None = None,
 ) -> None:
     if not settings.get("statusUrl"):
         return
     payload = device_diagnostics()
     payload["revision"] = revision
+    if rejected_revision is not None:
+        payload["rejectedRevision"] = rejected_revision
     request = Request(
         settings["statusUrl"],
         data=json.dumps(payload).encode("utf-8"),
@@ -261,7 +270,12 @@ def fetch_remote_config(
         raise
 
     validate_remote_config(candidate, settings["deviceId"])
-    prepare_config(candidate)
+    try:
+        prepare_config(candidate)
+    except (OSError, TypeError, ValueError) as error:
+        if isinstance(error, HTTPError):
+            error.close()
+        raise ConfigPreparationError(config_revision(candidate), error) from error
     return candidate, response_etag
 
 
@@ -357,6 +371,8 @@ def image_dimensions(payload: bytes) -> tuple[int, int]:
 def validate_image_payload(payload: bytes, source: dict[str, Any]) -> tuple[int, int]:
     if len(payload) > MAX_IMAGE_BYTES:
         raise ConfigError("image is too large")
+    if source.get("byteSize") is not None and len(payload) != source["byteSize"]:
+        raise ConfigError("image byte size does not match")
     width, height = image_dimensions(payload)
     if width < 1 or height < 1 or width * height > MAX_IMAGE_PIXELS:
         raise ConfigError("image pixel dimensions exceed player limits")
@@ -594,19 +610,11 @@ def main() -> int:
             except (ConfigError, json.JSONDecodeError, OSError, TypeError, ValueError) as error:
                 print(f"OpenCourt: keeping last-known-good content: {error}", file=sys.stderr, flush=True)
 
+            remote_settings = None
+            rejected_revision = None
             try:
                 remote_settings = load_remote_settings()
                 if remote_settings:
-                    # Connection reporting must not depend on accepting new content.
-                    # A rejected/missing image should retain playback, not make a
-                    # reachable device disappear from the control room.
-                    try:
-                        report_device_status(
-                            remote_settings,
-                            config_revision(local_config) if local_config else None,
-                        )
-                    except (ConfigError, HTTPError, json.JSONDecodeError, OSError, TypeError, ValueError) as error:
-                        print(f"OpenCourt: status report skipped: {error}", file=sys.stderr, flush=True)
                     remote_config, candidate_etag = fetch_remote_config(remote_settings, remote_etag)
                     if remote_config is not None and remote_config != local_config:
                         require_newer_remote_revision(remote_config, local_config)
@@ -618,8 +626,20 @@ def main() -> int:
                         )
                         continue
                     remote_etag = candidate_etag
+            except ConfigPreparationError as error:
+                rejected_revision = error.revision
+                print(f"OpenCourt: remote update skipped: {error}", file=sys.stderr, flush=True)
             except (ConfigError, HTTPError, json.JSONDecodeError, OSError, TypeError, ValueError) as error:
                 print(f"OpenCourt: remote update skipped: {error}", file=sys.stderr, flush=True)
+
+            # A rejection does not stop heartbeats or replace last-known-good
+            # content. Report the running revision, not merely the on-disk config.
+            if remote_settings:
+                try:
+                    running_revision = int(active_revision) if active_revision and browser is not None and browser.poll() is None else None
+                    report_device_status(remote_settings, running_revision, rejected_revision=rejected_revision)
+                except (ConfigError, OSError, TypeError, ValueError) as error:
+                    print(f"OpenCourt: status report skipped: {error}", file=sys.stderr, flush=True)
 
             # Local watchdog health continues between cloud polls, including offline.
             deadline = time.monotonic() + poll_seconds

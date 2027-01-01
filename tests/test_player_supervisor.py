@@ -46,7 +46,7 @@ class PlayerSupervisorTests(unittest.TestCase):
                                return_value=(None, None)) as fetch, \
              mock.patch.object(PLAYER, "write_config_atomically") as write:
             self.assertEqual(PLAYER.main(), 0)
-            report.assert_called_once_with(settings, 2)
+            report.assert_called_once_with(settings, 2, rejected_revision=None)
             fetch.assert_called_once_with(settings, None)
             write.assert_not_called()
 

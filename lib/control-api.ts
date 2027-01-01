@@ -64,6 +64,7 @@ export type RemoteDevice = {
     };
     network: { primaryIp: string };
     revision: number | null;
+    rejectedRevision?: number;
   } | null;
   mode?: 'manual' | 'schedule';
   schedule?: {
@@ -105,6 +106,7 @@ export type RemoteContent = {
   provider: string;
   status: 'pending' | 'ready';
   source: DisplaySource | null;
+  requiresImageReplacement?: boolean;
   mimeType: 'image/jpeg' | 'image/png' | null;
   byteSize: number | null;
   width: number | null;
